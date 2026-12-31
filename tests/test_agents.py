@@ -20,7 +20,9 @@ class Model:
     def review(self, evidence):
         return {"reviews": [
             dict(symbol=s, action="SELL" if o["held"] else "BUY",
-                 score=90 if s == "MSFT" else 70, reason="test")
+                 score=90 if s == "MSFT" else 70, reason="test",
+                 **(dict(sentiment="unknown", citation=0, research="No catalyst", priority=1)
+                    if "headlines" in o else {}))
             for s,o in evidence.items()]}
 
 
@@ -56,7 +58,7 @@ class AgentTests(unittest.TestCase):
         at = OPEN + 14*MIN
         with patch("trading.market_data.alpaca.news", return_value=[
                 dict(created_at=at.isoformat(), symbols=["MSFT"], headline="Test earnings")]):
-            self.co.research_cycle(at)
+            self.co.research_cycle(at, ("AAPL", "MSFT"))
             self.flush(at)
         for i in range(16):
             self.cycle(i)
@@ -127,3 +129,8 @@ class AgentTests(unittest.TestCase):
             self.assertFalse(app.exception)
             self.assertEqual(app.radio[0].value, "agents")
             self.assertEqual(len(app.expander), 1)
+            log(self.dbs["agents"], OPEN, "tools", "fixture", {},
+                [dict(name="get_company_news", symbol="AAPL", status="ok", source="Alpaca", elapsed_ms=42)])
+            app.checkbox(key="tools_all_days").check().run(timeout=30)
+            self.assertFalse(app.exception)
+            self.assertTrue(any("Tool calls and decisions" in e.label for e in app.expander))

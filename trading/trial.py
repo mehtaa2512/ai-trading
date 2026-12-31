@@ -1,14 +1,21 @@
 """Command-line entry point and market polling loop."""
 import argparse
+import fcntl
+import os
 import json
 import time
 from datetime import datetime
 from http.client import HTTPException
 from pathlib import Path
 
+from .agents.universe import universe
+from .agents.tools import ResearchTools
+from .orchestration.watchlist import DailyWatchlist
 from .config.credentials import load_paper_keys
 from .config.settings import DEFAULTS, MODES, ROOT, directory
 from .market_data import alpaca as feed
+from .models.challenge import Challenge
+from .models.prompts import VERSION
 from .models.provider import configured_model
 from .orchestration.coordinator import Orchestrator
 from .orchestration.session import process_quotes, tick
@@ -18,6 +25,19 @@ from .storage.reports import report
 
 def now():
     return datetime.now(feed.NY)
+
+
+def heartbeat(coordinator, state, watchlist):
+    at = now()
+    data = dict(screen_error=watchlist.error, screening=bool(watchlist.pending),
+                selection="daily-v1", research_tools=True, tool_monitoring=True, fundamentals=coordinator.tools.fmp, listed=len(watchlist.current["stocks"]) if watchlist.current else 0,
+                at=at.isoformat(), state=state, version=VERSION,
+                model=coordinator.decision.model.name, paid=bool(coordinator.challenge),
+                pending=list(coordinator.pending), failures=coordinator.failures,
+                paused=[k for k, until in coordinator.cooldown.items() if until > at])
+    temp = ROOT / "worker.tmp"
+    temp.write_text(json.dumps(data))
+    temp.replace(ROOT / "worker.json")
 
 
 def run():
@@ -41,14 +61,23 @@ def run():
                 report(connect(root), root)
                 print(mode, (root / "daily.csv").read_text())
         return
+    if args.command == "run":
+        lock = (ROOT / "worker.lock").open("a+")
+        try:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            raise SystemExit("Another trading worker is already running.")
     load_paper_keys()
     existing = db.execute("SELECT 1 FROM trial").fetchone()
     if args.command == "check" or not existing:
         sessions = feed.calendar(now().date())
-        latest = feed.quotes()
+        candidates = universe(feed.assets())
+        if not candidates:
+            raise SystemExit("No active US stocks returned.")
+        latest = feed.quotes(candidates[:50])
         if not latest or not sessions:
             raise SystemExit("No market calendar or quotes returned.")
-        print(f"IEX returned {len(latest)} symbols. Quotes can be stale outside regular hours.")
+        print(f"{len(candidates)} candidates. IEX returned {len(latest)} test quotes. Quotes can be stale outside regular hours.")
         if args.command == "check":
             return
         upcoming = [(a,b) for a,b in sessions if a >= now()][:args.days]
@@ -74,7 +103,16 @@ def run():
                 raise SystemExit("Archive the existing rules-only trial before comparing portfolios.")
             initialize(other, dates, config)
         databases[mode] = other
-    coordinator = Orchestrator(databases, configured_model())
+    paid = os.getenv("TRADING_OPENAI_REVIEW") == "1"
+    if paid and not os.getenv("OPENAI_API_KEY"):
+        raise SystemExit("Optional review requires OPENAI_API_KEY")
+    watchlist = DailyWatchlist(ROOT, config)
+    enable_fmp = os.getenv("TRADING_FMP") == "1"
+    if enable_fmp and not os.getenv("FMP_API_KEY"):
+        raise SystemExit("Set FMP_API_KEY or disable TRADING_FMP")
+    tools = ResearchTools(fmp=enable_fmp)
+    coordinator = Orchestrator(databases, configured_model(), Challenge() if paid else None, tools)
+    print("Optional OpenAI veto:", "enabled" if paid else "disabled")
     print("Review model:", coordinator.decision.model.name)
     print("Local simulation. Scheduled sessions:", db.execute(
         "SELECT day FROM days ORDER BY day").fetchall(), flush=True)
@@ -82,11 +120,23 @@ def run():
         while True:
             at = now()
             states = [tick(conn, at) for conn in databases.values()]
-            if any(-5400 <= (at - a).total_seconds() and at < b for a,b in dates):
-                coordinator.research_cycle(at)
-            if "poll" in states:
+            opening = next((a for a, b in dates if -5400 <= (at-a).total_seconds() and at < b), None)
+            selected = ()
+            if opening:
+                previous_error = watchlist.error
+                selected = watchlist.update(at, opening)
+                if watchlist.error and watchlist.error != previous_error:
+                    for conn in databases.values():
+                        with conn:
+                            conn.execute("INSERT INTO errors VALUES(?,?)", (at.isoformat(), watchlist.error))
+                if selected:
+                    coordinator.research_cycle(at, selected)
+            held = {s for conn in databases.values()
+                    for s in json.loads(conn.execute("SELECT book FROM trial").fetchone()[0])["holdings"]}
+            requested = tuple(dict.fromkeys((*selected, *sorted(held))))
+            if "poll" in states and requested:
                 try:
-                    raw = feed.quotes()
+                    raw = feed.quotes(requested)
                     if not isinstance(raw, dict):
                         raise ValueError("Invalid response")
                 except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
@@ -96,14 +146,25 @@ def run():
                         with conn:
                             conn.execute("INSERT INTO errors VALUES(?,?)", (now().isoformat(), message))
                 else:
-                    process_quotes(coordinator, now(), raw, flag.exists())
+                    process_quotes(coordinator, now(), raw, flag.exists(), selected=selected)
             for mode, conn in databases.items():
                 report(conn, directory(mode))
+            if "poll" not in states:
+                coordinator.daily_reviews()
+            heartbeat(coordinator, "daily analysis" if coordinator.after_close else states[0], watchlist)
+            if opening and watchlist.pending and not held:
+                # Resume on completion to capture the opening minute, without blocking exits.
+                time.sleep(2)
+                continue
             if all(state == "done" for state in states):
+                if coordinator.after_close:
+                    time.sleep(2)
+                    continue
                 print("Trial ended. Review the three daily reports.")
                 return
             time.sleep(60 - time.time() % 60)
     finally:
+        watchlist.close()
         coordinator.close()
 
 

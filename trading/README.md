@@ -9,11 +9,15 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 3. [coordinator.py](orchestration/coordinator.py) runs research and model reviews in the background. Later scans can use completed reviews while they remain valid.
 4. The worker exports daily results. The dashboard reads the database independently.
 
-## Seven agents
+## Trading agents and after-close evaluation
 
 | File | Responsibility |
 |---|---|
+| [agents/universe.py](agents/universe.py) | Screen active listings and rank the daily candidates. |
+| [orchestration/watchlist.py](orchestration/watchlist.py) | Schedule background discovery, retries and session confirmation. |
+| [storage/watchlists.py](storage/watchlists.py) | Save and reload a shared dated selection. |
 | [agents/scanner.py](agents/scanner.py) | Validate quotes, skip duplicate minutes and update position prices. |
+| [agents/tools.py](agents/tools.py) | Declare, constrain and execute read-only tools for portfolio C. |
 | [agents/research.py](agents/research.py) | Select recent company headlines. |
 | [agents/technical.py](agents/technical.py) | Compute breakout, momentum and moving average signals. |
 | [agents/decision.py](agents/decision.py) | Validate model output and check whether it still matches the market and position. |
@@ -21,15 +25,20 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 | [agents/risk.py](agents/risk.py) | Size positions, enforce limits and trigger mandatory exits. |
 | [agents/execution.py](agents/execution.py) | Simulate fills and update cash, holdings and realized profit. |
 
+[agents/performance.py](agents/performance.py) prepares a read-only after-close review per portfolio.
+
 ## Supporting code
 
 | File | Responsibility |
 |---|---|
 | [config/settings.py](config/settings.py) | Set starting capital, risk limits, portfolio modes and local data paths. |
 | [config/credentials.py](config/credentials.py) | Load paper credentials from the environment or the project root’s private `.env`. |
-| [market_data/alpaca.py](market_data/alpaca.py) | Define the stock list and fetch quotes, market sessions and news. |
+| [market_data/fundamentals.py](market_data/fundamentals.py) | Optional quarterly income statements and upcoming earnings through FMP. |
+| [market_data/alpaca.py](market_data/alpaca.py) | Fetch asset metadata, snapshots, quotes, market sessions and news. |
+| [models/prompts.py](models/prompts.py) | Versioned decision, research, challenge and after-close instructions. |
+| [models/challenge.py](models/challenge.py) | Optional veto for borderline paper entries with a persistent daily budget. |
 | [models/provider.py](models/provider.py) | Define the provider interface and choose the adapter. |
-| [models/ollama.py](models/ollama.py) | Define the prompt, response schema and local Ollama request. |
+| [models/ollama.py](models/ollama.py) | Define the response schema and local Ollama request. |
 | [models/__main__.py](models/__main__.py) | Check the model with synthetic input using `python -m trading.models`. |
 | [portfolio/book.py](portfolio/book.py) | Create each virtual portfolio and calculate equity. |
 | [storage/journal.py](storage/journal.py) | Create SQLite tables, initialize trials and record assessments. |
@@ -39,3 +48,9 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 | [dashboard/overview.py](dashboard/overview.py) | Display portfolio comparisons, fills, reviews and errors in Streamlit. |
 
 The project root contains [start.zsh](../start.zsh) and the [dashboard entry point](../dashboard.py). See the [setup guide](../README.md) for launch commands. Tests live in [tests](../tests/). Runtime data stays under `.local/trial/`.
+
+### Portfolio C research monitoring
+
+Open **Multi-agent → Daily report → Research tool usage**. Select a New York trading date or include all dates. Expand **Tool calls and decisions** to export the CSV. Each validated, deduplicated call records its data source, elapsed time, availability, model and review time. An empty response can be legitimate, for example when no earnings are scheduled. FMP counts measure uncached fetch attempts, including failures. A rejected plan can fail a review before any tools run.
+
+The journal links each simulated purchase to the exact review used at entry. Stock tools apply to their requested symbol, and shared tools cover all symbols in the review. Realized results appear when positions close, under the original review date. Several tools can share a trade. These associations do not measure incremental profit from a tool.

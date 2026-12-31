@@ -7,11 +7,6 @@ from urllib.parse import urlencode
 from zoneinfo import ZoneInfo
 
 NY = ZoneInfo("America/New_York")
-SYMBOLS = """AAPL MSFT NVDA AMZN META GOOGL TSLA AMD INTC NFLX
-AVGO QCOM CSCO ADBE AMAT MU TXN ORCL IBM CRM
-JPM BAC WFC GS MS C V MA AXP SCHW
-WMT COST HD LOW KO PEP MCD SBUX NKE DIS
-XOM CVX CAT GE BA UNH JNJ PFE MRK ABBV""".split()
 
 
 def read(host, path, **params):
@@ -28,9 +23,9 @@ def read(host, path, **params):
         conn.close()
 
 
-def quotes():
+def quotes(symbols):
     return read("data.alpaca.markets", "/v2/stocks/quotes/latest",
-                symbols=",".join(SYMBOLS), feed="iex")["quotes"]
+                symbols=",".join(symbols), feed="iex")["quotes"]
 
 
 def calendar(today):
@@ -41,7 +36,18 @@ def calendar(today):
             for row in rows]
 
 
-def news(at):
-    return read("data.alpaca.markets", "/v1beta1/news", symbols=",".join(SYMBOLS),
+def news(at, symbols=()):
+    filters = {"symbols": ",".join(symbols)} if symbols else {}
+    return read("data.alpaca.markets", "/v1beta1/news", **filters,
                 start=(at - timedelta(hours=24)).isoformat(), end=at.isoformat(),
                 limit=50, sort="desc")["news"]
+
+
+def assets():
+    return read("paper-api.alpaca.markets", "/v2/assets",
+                asset_class="us_equity", status="active")
+
+
+def snapshots(symbols):
+    return read("data.alpaca.markets", "/v2/stocks/snapshots",
+                symbols=",".join(symbols), feed="iex")

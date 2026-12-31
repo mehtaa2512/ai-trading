@@ -30,7 +30,7 @@ class RiskAgent:
                  "stop" if bid <= position["stop"] else
                  "target" if bid >= position["target"] else ""))
 
-    def authorize(self, s, bid, ask):
+    def authorize(self, s, bid, ask, *, preview=False):
         book, c = self.book, self.config
         entry = ask + ceil(ask * c["slip"] / 10000)
         stop = entry - ceil(entry * c["stop"] / 10000)
@@ -38,7 +38,7 @@ class RiskAgent:
         reason = self.shutdown() or (
             "missing position quote" if self.missing else
             "already held" if s in book["holdings"] else
-            "position limit" if len(book["holdings"]) >= c["positions"] else
+            "position limit" if not preview and len(book["holdings"]) >= c["positions"] else
             "entry limit" if book["entries"] >= c["entries"] else
             "spread" if (ask-bid)*10000 > bid*c["max_spread"] else
             "daily budget" if equity(book) - qty * (entry - bid) <= self.floor else

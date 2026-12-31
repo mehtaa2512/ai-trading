@@ -33,21 +33,31 @@ def tick(db, now, raw=None, paused=False, *, mode="rules", review=None, shortlis
                                [(now.isoformat(), *event, json.dumps(raw.get(event[0])))
                                 for event in events])
                 actions = [e[1] for e in events]
+                # Every C purchase requires a matching approval from this review.
+                if mode == "agents" and "BUY" in actions:
+                    db.executemany("INSERT INTO entry_reviews VALUES(?,?,?)",
+                                   [(now.isoformat(), e[0], review.at.isoformat())
+                                    for e in events if e[1] == "BUY"])
                 value = equity(book)
                 db.execute("UPDATE trial SET book=?", (json.dumps(book),))
                 db.execute("""UPDATE days SET status='running',scans=scans+1,
-                    valid_quotes=valid_quotes+?,buys=buys+?,sells=sells+?,
+                    requested_quotes=requested_quotes+?,valid_quotes=valid_quotes+?,buys=buys+?,sells=sells+?,
                     realized_cents=?,pnl_cents=?,equity_cents=?,open_positions=? WHERE day=?""",
-                    (len(events)-actions.count("SKIP"), actions.count("BUY"), actions.count("SELL"),
+                    (len(events), len(events)-actions.count("SKIP"), actions.count("BUY"), actions.count("SELL"),
                      book["realized"], value-book["start"], value, len(book["holdings"]), day))
             return "running"
         return "done"
 
 
-def process_quotes(coordinator, at, raw, paused=False):
+def process_quotes(coordinator, at, raw, paused=False, *, selected=None):
     coordinator.collect(at)
     for mode, conn in coordinator.db.items():
         shortlist = {}
-        tick(conn, at, raw, paused, mode=mode,
+        snapshot = raw
+        if selected is not None:
+            book = json.loads(conn.execute("SELECT book FROM trial").fetchone()[0])
+            # Always monitor a carried position. It cannot re-enter once sold.
+            snapshot = {s: raw.get(s) for s in (*selected, *book["holdings"])}
+        tick(conn, at, snapshot, paused, mode=mode,
              review=coordinator.active_review(mode, at), shortlist=shortlist)
         coordinator.schedule(mode, at, shortlist)

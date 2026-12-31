@@ -36,8 +36,12 @@ def scan(book, raw, now, opening, closing, config, paused=False, *, mode="rules"
         elif not hits:
             reason = "warming up" if len(book["history"][s]) < 16 else "no signal"
             events.append((s, "WAIT", reason, "", 0, 0, 0))
+        elif mode != "rules" and (blocked := risk.authorize(s, *pair, preview=True)[0]):
+            events.append((s, "REJECT", blocked, hits, 0, 0, 0))
         elif mode != "rules" and (not v or v.action != "BUY" or v.score < 60):
-            reason = f"{v.action} {v.score}: {v.reason}" if v else "no matching fresh review"
+            reason = "no matching fresh review"
+            if v:
+                reason = v.challenge or f"{v.action} {v.score}: {v.reason}"
             events.append((s, "REJECT", reason, hits, 0, 0, 0))
         else:
             candidates.append(s)
@@ -50,5 +54,8 @@ def scan(book, raw, now, opening, closing, config, paused=False, *, mode="rules"
             event = (s, "BUY", f"approved · {v.score} · {v.reason}", *event[3:])
         events.append(event)
     if shortlist is not None and not risk.shutdown():
-        shortlist.update(AllocationAgent.shortlist(book, observations))
+        # Preview skips only the position-count cap so C can consider rotation.
+        eligible = {s: o for s, o in observations.items() if s in book["holdings"]
+                    or (o["signals"] and not risk.authorize(s, o["bid"], o["ask"], preview=True)[0])}
+        shortlist.update(AllocationAgent.shortlist(book, eligible))
     return events

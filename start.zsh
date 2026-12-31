@@ -16,7 +16,7 @@ worker() {
     .venv/bin/python -m trading.trial "$@"
 }
 worker check
-env -u APCA_API_KEY_ID -u APCA_API_SECRET_KEY .venv/bin/python -m streamlit run dashboard.py \
+env -u FMP_API_KEY -u OPENAI_API_KEY -u APCA_API_KEY_ID -u APCA_API_SECRET_KEY .venv/bin/python -m streamlit run dashboard.py \
     --server.address=127.0.0.1 --server.port=8501 --server.headless=true \
     --browser.gatherUsageStats=false &
 dashboard_pid=$!

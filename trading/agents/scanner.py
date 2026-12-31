@@ -3,8 +3,6 @@ from datetime import datetime
 from decimal import Decimal
 from math import ceil
 
-from trading.market_data.alpaca import SYMBOLS
-
 
 def price_pair(raw, now, opening, config):
     try:
@@ -28,7 +26,7 @@ class MarketScanner:
         if minute != book.get("minute", -1) + 1:
             book["history"].clear()
         book["minute"] = minute
-        quotes = {s: price_pair(raw.get(s), now, opening, config) for s in SYMBOLS}
+        quotes = {s: price_pair(raw.get(s), now, opening, config) for s in dict.fromkeys([*raw, *book["holdings"]])}
         for symbol, position in book["holdings"].items():
             if quotes[symbol]:
                 position["mark"] = quotes[symbol][0]

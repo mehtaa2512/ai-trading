@@ -1,6 +1,14 @@
 """Select a trading date and inspect simulated profit by stock and trade."""
+import json
+import sqlite3
+from contextlib import closing
+
+from trading.config import settings
+
 import streamlit as st
 
+from trading.dashboard.tool_usage import show_tools
+from trading.storage.watchlists import load
 from trading.storage.daily import csv_text, daily_details
 
 
@@ -13,12 +21,52 @@ def show_day(db, mode, label):
     day = st.selectbox("Trading date · New York", list(by_date), index=default,
                        format_func=lambda d: f"{d} · {by_date[d]['status']}")
     r = by_date[day]
+    screen = load(settings.ROOT, day, "confirmed") or load(settings.ROOT, day, "preliminary")
+    if screen:
+        movers = f"{screen['advancing']} up · {screen['declining']} down"
+        with st.expander(f"Daily watchlist · {screen['stage']} · {len(screen['stocks'])} stocks"):
+            st.caption(f"{screen['as_of'][:19]} ET · {screen['screened']:,} snapshots · "
+                       f"{screen['eligible']} eligible · {movers} in liquid sample before price cap")
+            st.caption("Rank reflects liquidity, absolute price movement, volume pace, news mentions and spread. "
+                       "Selection alone never triggers a purchase.")
+            st.dataframe(screen["stocks"], hide_index=True)
+            st.download_button("Download watchlist CSV", csv_text(screen["stocks"]),
+                               file_name=f"{day}-{screen['stage']}.csv", mime="text/csv",
+                               on_click="ignore")
+    elif r["status"] == "scheduled":
+        st.caption("Daily stock selection starts 90 minutes before the open.")
+
+    if mode == "agents":
+        show_tools(db, day)
+
+    budget = settings.ROOT.parent / "review-budget.sqlite"
+    if mode == "agents" and budget.exists():
+        with closing(sqlite3.connect(f"file:{budget}?mode=ro", uri=True)) as ledger:
+            if ledger.execute("SELECT 1 FROM sqlite_master WHERE name='charges'").fetchone():
+                total, inputs, outputs = ledger.execute(
+                    "SELECT SUM(reserved), SUM(input_tokens), SUM(output_tokens) FROM charges WHERE day=?",
+                    (day,)).fetchone()
+                if total:
+                    st.caption(f"OpenAI reservations ${total/100:.2f} of $1.00 · "
+                               f"Reported tokens {inputs or 0} in / {outputs or 0} out · "
+                               "Reservations are separate from trading P&L.")
     if not r["scans"]:
         if r["status"] == "scheduled":
             st.info("Scheduled session. Stock and trade results will appear after the first scan.")
         else:
             st.warning("No scans were recorded. Profit and loss are unknown for this session.")
         return
+    evaluation = db.execute("""SELECT model,result,error FROM assessments
+        WHERE agent='daily' AND json_extract(evidence,'$.date')=? ORDER BY rowid DESC LIMIT 1""",
+                            (day,)).fetchone()
+    if evaluation:
+        st.markdown("**After-close review · AI commentary**")
+        if evaluation["error"]:
+            st.warning("Daily review unavailable. Recorded financial results are unaffected.")
+        else:
+            st.caption(evaluation["model"])
+            for field, text in json.loads(evaluation["result"]).items():
+                st.text(f"{field.replace('_', ' ').capitalize()} — {text}")
     if r["status"] != "finished":
         st.caption("Running totals so far." if r["status"] == "running" else
                    "Incomplete session. Check data coverage before comparing results.")

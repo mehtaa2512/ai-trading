@@ -6,7 +6,7 @@ See the [code map](trading/README.md) for a file-by-file guide and the order in 
 
 See the [future plan](FUTURE_PLAN.md) for trial milestones, recovery policies and strategy experiments.
 
-## Seven agents and three independent portfolios
+## Trading agents and three independent portfolios
 
 Each portfolio starts with $1,000 virtual cash. At the default 10% allocation limit, a new portfolio can spend up to $100 per stock, including slippage. Whole shares above that budget are skipped. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
 
@@ -14,13 +14,57 @@ Each portfolio starts with $1,000 virtual cash. At the default 10% allocation li
 |---|---|---|
 | Rules | Rank qualifying signals by five-minute return. Deterministic exits. | Root directory |
 | AI entry review | Require Qwen approval on technical evidence. Retain the rules ranking and exits. | review/ |
-| Multi-agent | Include company headlines, review held names, rank by model score then momentum, process SELL recommendations before allocating available cash. | agents/ |
+| Multi-agent | Include company headlines, review held names, rank by priority, score and momentum, process SELL recommendations before allocating available cash. | agents/ |
 
-The scanner filters quotes. The technical agent computes returns, rolling breakouts and crossovers. Research collects up to 50 recent articles across the universe from the last 24 hours, retaining up to two headlines per symbol. It starts 90 minutes before the open and refreshes about every five minutes. This is limited headline coverage. An empty list does not establish that no news exists. Stock selection starts after the intraday price window warms up.
+The scanner filters quotes. The technical agent computes returns, rolling breakouts and crossovers. Research collects up to 50 recent articles across the universe from the last 24 hours, retaining up to two headlines per symbol. It starts 90 minutes before the open and refreshes about every five minutes. This is limited headline coverage. An empty list does not establish that no news exists. Entry signals start after the intraday price window warms up.
 
 The decision agent sends candidate data to local Qwen in background batches of up to five candidates plus current holdings for the multi-agent book. It requests a review at most every two minutes under normal operation. The allocator uses BUY scores of 60 or higher, an experimental threshold unrelated to a calibrated probability. Sales can fund new purchases. The allocator does not force a sale just to fill a slot. The risk agent sizes each trade and can veto it. The execution agent owns the local fill calculations. Protective exits never wait for the model.
 
 A recommendation is usable on a later scan for at most five minutes. The position state must match, the bid must remain within 0.5%, and a proposed entry must still have a matching technical signal. Invalid or failed inference blocks new AI entries. A failed or stale news fetch blocks new multi-agent entries. Review inputs, outputs and failures appear in the dashboard and the assessments table. Restarting clears in-memory reviews.
+
+## Daily stock selection
+
+The [selector](trading/agents/universe.py) screens active, tradable NYSE and Nasdaq listings from Alpaca. A symbol and name filter targets common shares, ordinary shares and depositary shares. This heuristic can miss listings or misclassify securities. There are no permanent watchlist slots.
+
+- **90 minutes before opening** the worker builds an indicative list and starts research. It refreshes the screen 10 minutes before opening. If recent premarket trades are unavailable it labels prior-close prices explicitly.
+- **At the open** a fresh IEX snapshot scan confirms up to 50 stocks for all portfolios. The confirmed list is locked for that session and restored after a restart. No preliminary price can trigger an entry. Fewer than 50 eligible stocks in the first five minutes triggers another attempt. Later the list may be shorter.
+- **Eligibility** requires a price of at least $5, at least $100,000 in prior IEX dollar volume, a move within 25% of the prior close, and room for one share including slippage within the initial allocation. The regular screen also checks quote age and spread. Individual portfolios recheck affordability against current equity.
+- **Ranking** favors turnover, absolute movement, volume pace, narrow spreads and a small bonus for appearing in the latest 50 market news items. Headlines can be absent or unrelated. The sample is limited to IEX snapshots. These are exploratory weights, not a forecast.
+- **Recovery** retries failed screens after a minute. Until confirmation, only carried positions are monitored for exits. The scanner preserves missing quotes as skipped observations. Quote coverage measures valid versus requested quotes. The separate scan count shows missed minutes.
+
+In **Daily report**, expand **Daily watchlist** to inspect ranks, prices and market breadth or download CSV. Snapshots of the preliminary and confirmed lists are stored in `.local/trial/watchlists/`. The clock uses New York time.
+
+## Qwen research tools in paper-v3
+
+Only portfolio C uses [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling). Its background review first asks Qwen which facts to check. The planner sees ticker names, held flags, technical signals, price changes and whether headlines exist. It never sees the headlines themselves. Python validates the entire request, fetches bounded results and passes them as untrusted evidence into the final structured review. That review cannot call tools again. The initial daily selection stays deterministic and A and B keep their baseline workflows.
+
+| Tool | Evidence and limits |
+|---|---|
+| get_company_news | Up to three Alpaca headlines with short summaries over the preceding 24 hours |
+| get_historical_prices | Five prior daily IEX bars in USD |
+| get_market_sentiment | SPY and QQQ price changes versus prior closes, a market proxy with no social sentiment analysis |
+| get_sector_performance | Eleven sector ETF moves. Trades older than five minutes are excluded |
+| get_portfolio_context | Local virtual cash, equity, exposure, remaining entry capacity and held quantities |
+| get_financial_statements | Optional FMP quarterly income statement extracts filed before the session |
+| get_earnings_calendar | Optional FMP earnings dates from today through seven days ahead |
+
+Each batch permits up to four calls. Ticker arguments must match the current shortlist. Results are cached by day and resource, and each tool result is limited to 1,800 bytes. No arbitrary URLs, shell commands, credentials, SQL or order actions are available. The **Research and model reviews** panel records calls and returned evidence under **tools**. A failed requested lookup forces WAIT or HOLD for affected tickers. An empty successful search means no matching evidence. Protective exits remain independent.
+
+Financial Modeling Prep is disabled by default. It requires separate access to [income statements](https://site.financialmodelingprep.com/developer/docs/stable/income-statement) and the [earnings calendar](https://site.financialmodelingprep.com/developer/docs/stable/earnings-calendar). If authorized, set TRADING_FMP=1 and FMP_API_KEY in the local .env and restart the worker. Confirm plan limits first. Only the statement ticker or calendar date range is sent to FMP with its own API key. Live FMP access has not been verified.
+
+## Guardrails in paper-v3
+
+The [versioned prompts](trading/models/prompts.py) treat headlines as untrusted. Portfolio A uses rules. B requests a technical review. C combines news interpretation, assessment and relative priority in a single structured review following the tool request. Each ticker gets a research note, a sentiment label, a one-based headline reference (zero for unknown), and a priority from 0 to 5. A reference verifies that an item exists, not that the interpretation is accurate. Negative or mixed sentiment and zero priority veto C entries. Rank surviving C entries by priority, score and momentum. Python screens spreads and affordability before a review and checks every limit again before each fill. AI cannot size positions or bypass exits.
+
+The worker locks the trial directory. A dedicated thread fetches news. Three consecutive failures on a background task pause that task for five minutes. The dashboard displays the latest heartbeat and warns after 150 seconds without one. A heartbeat confirms the worker loop is running, not that market data is fresh. A crash still requires a restart.
+
+After close, each book with scans gets a local Qwen critique in **Daily report**. This read-only analysis uses recorded results, never changes settings and never becomes input to future trades. A failed critique is recorded separately from trading results.
+
+### Optional second opinion
+
+Off by default. Only enable after approving external processing of the ticker, derived spread and price change, technical signals and sentiment. Set TRADING_OPENAI_REVIEW=1 and OPENAI_API_KEY in the worker environment before startup. These options are not read from the Alpaca .env file. The dashboard receives no key through the launcher.
+
+For C only, a local BUY score of 60–69 requires an affirmative second opinion from gpt-6.2-sol when enabled. Failure, refusal or depleted budget blocks that entry. No remote order tools are available. The worker reserves $0.05 per request in .local/review-budget.sqlite before sending, including failed attempts. It allows at most 20 such requests per New York date across restarts. This is a conservative $1 reservation limit under the assumed standard rates and bounded request size, not a provider billing guarantee. Verify [pricing](https://developers.openai.com/api/docs/pricing/) before enabling it. Check provider billing separately. The displayed simulated P&L excludes API costs.
 
 ## Local model setup
 
@@ -32,7 +76,7 @@ ollama list
 TEST_OLLAMA=1 .venv/bin/python -m unittest -v
 ```
 
-The worker defaults to TRADING_PROVIDER=ollama and TRADING_MODEL=qwen4:latest. To select a different local model that supports structured responses, set TRADING_MODEL before launching. The adapter sends evidence to 127.0.0.1:11434. No API credentials are included in model input. There is no remote fallback. To add OpenAI or Anthropic later, implement ReviewModel in trading/models/provider.py and register the adapter in configured_model(). Keep validation in DecisionAgent and leave risk and execution outside the model. Review data licensing and privacy before enabling any external provider.
+The worker defaults to TRADING_PROVIDER=ollama and TRADING_MODEL=qwen4:latest. To select a different local model that supports structured responses, set TRADING_MODEL before launching. The adapter sends evidence to 127.0.0.1:11434. No API credentials are included in model input. There is no automatic remote fallback. To replace the primary model with OpenAI or Anthropic later, implement ReviewModel in trading/models/provider.py and register the adapter in configured_model(). Keep validation in DecisionAgent and leave risk and execution outside the model. Review data licensing and privacy before enabling any external provider.
 
 ## Start a trial
 
@@ -78,7 +122,7 @@ The journal in `.local/trial/journal.sqlite` stores the configuration, book, dai
 
 ## Simulation assumptions
 
-- Poll 50 US stocks once per minute. [Basic IEX coverage](https://docs.alpaca.markets/docs/about-market-data-api) represents one venue. Missing, crossed, future, pre-session and older-than-30-second quotes are skipped. A gap resets the affected price window. A missing held quote blocks new entries. Failed polls are logged and retried next minute.
+- Poll up to 50 selected US stocks plus carried positions once per minute. [Basic IEX coverage](https://docs.alpaca.markets/docs/about-market-data-api) represents one venue. Missing, crossed, future, pre-session and older-than-30-second quotes are skipped. A gap resets the affected price window. A missing held quote blocks new entries. Failed polls are logged and retried next minute.
 - Use consecutive midpoint samples for a rolling 15-minute high breakout, 0.4% five-minute momentum and a 5/15 simple moving average crossover. Any signal qualifies. Rank by five-minute return, then symbol. These exploratory rules generate the shared candidate universe.
 - Buy whole shares at the observed ask plus 2 basis points and sell at the bid less 2 basis points, rounded adversely to cents. Reject entry spreads above 20 basis points. Assume immediate full fills and zero commissions. No queue, depth, latency, market impact, dividends or corporate actions are modeled.
 - Limit planned risk to 0.5% and allocation to 10% of equity per entry, with five positions, ten entries per day and no borrowing. Exit on a sampled 1% stop or 2% target. At 1% daily marked loss, emergency stop or in the last 15 minutes, block entries and attempt exits on fresh quotes. Gaps can exceed limits. Unclosed positions are retried next session.

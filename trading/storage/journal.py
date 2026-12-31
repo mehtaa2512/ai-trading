@@ -19,8 +19,14 @@ def connect(root=ROOT):
       strategy TEXT, shares INTEGER, fill_cents INTEGER, pnl_cents INTEGER, quote TEXT);
     CREATE TABLE IF NOT EXISTS assessments(at TEXT, agent TEXT, model TEXT,
       evidence TEXT, result TEXT, error TEXT);
+    CREATE TABLE IF NOT EXISTS entry_reviews(at TEXT, symbol TEXT, review_at TEXT,
+      PRIMARY KEY(at, symbol));
     CREATE TABLE IF NOT EXISTS errors(at TEXT, message TEXT);
     """)
+    if "requested_quotes" not in {r[1] for r in db.execute("PRAGMA table_info(days)")}:
+        with db:
+            db.execute("ALTER TABLE days ADD COLUMN requested_quotes INTEGER DEFAULT 0")
+            db.execute("UPDATE days SET requested_quotes=scans*50 WHERE scans>0")
     return db
 
 

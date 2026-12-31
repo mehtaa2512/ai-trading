@@ -16,6 +16,12 @@ from trading.storage.journal import connect, initialize
 from trading.storage.reports import report
 from trading.storage.daily import daily_details
 
+SYMBOLS = """AAPL MSFT NVDA AMZN META GOOGL TSLA AMD INTC NFLX
+AVGO QCOM CSCO ADBE AMAT MU TXN ORCL IBM CRM
+JPM BAC WFC GS MS C V MA AXP SCHW
+WMT COST HD LOW KO PEP MCD SBUX NKE DIS
+XOM CVX CAT GE BA UNH JNJ PFE MRK ABBV""".split()
+
 OPEN = datetime(2026, 12, 14, 9, 30, tzinfo=feed.NY)
 MIN = timedelta(minutes=1)
 CLOSE = OPEN + 390*MIN
@@ -86,7 +92,7 @@ class EngineTest(unittest.TestCase):
         response = connection.return_value.getresponse.return_value
         response.status = 200
         response.read.return_value = b'{"quotes":{}}'
-        feed.quotes()
+        feed.quotes(SYMBOLS)
         request = connection.return_value.request.call_args
         self.assertEqual(request.args[0], "GET")
         self.assertIn("/v2/stocks/quotes/latest?", request.args[1])
@@ -94,7 +100,7 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(request.kwargs["headers"]["APCA-API-KEY-ID"], "fake")
         response.status = 302
         with self.assertRaises(OSError):
-            feed.quotes()
+            feed.quotes(SYMBOLS)
 
 
 class JournalTest(unittest.TestCase):
@@ -117,7 +123,7 @@ class JournalTest(unittest.TestCase):
         self.db.close()
         self.db = connect(self.root)
         tick(self.db, at, {})
-        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 800)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 16)
         tick(self.db, self.sessions[1][0], {"AAPL":quote(self.sessions[1][0])})
         self.assertEqual(self.db.execute("SELECT reason FROM decisions WHERE action='SELL'").fetchone()[0],
                          "overnight recovery")
@@ -159,7 +165,7 @@ class JournalTest(unittest.TestCase):
                 at = start+i*MIN
                 price = 50 if i < 15 else 50.5 if i == 15 else 52
                 q = quote(at, price)
-                tick(self.db, at, dict.fromkeys(feed.SYMBOLS, q))
+                tick(self.db, at, dict.fromkeys(SYMBOLS, q))
             tick(self.db, end)
         self.assertEqual(tick(self.db,end), "done")
         report(self.db,self.root)
