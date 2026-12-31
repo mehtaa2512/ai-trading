@@ -3,6 +3,7 @@ import csv
 import os
 
 from trading.config.settings import ROOT
+from trading.storage.daily import csv_text, daily_details
 
 
 def report(db, root=ROOT):
@@ -14,3 +15,20 @@ def report(db, root=ROOT):
         writer.writerow([col[0] for col in rows.description])
         writer.writerows(rows)
     temp.replace(path)
+
+    # Completed sessions are immutable. Rebuild any missing files from the journal.
+    details = None
+    for (day,) in db.execute("""SELECT day FROM days WHERE status IN ('finished','incomplete')
+                            AND scans>0 AND (buys+sells+open_positions)>0"""):
+        for i, kind in enumerate(("stocks", "trades")):
+            path = root / day / f"{kind}.csv"
+            if path.exists():
+                continue
+            if details is None:
+                details = daily_details(db)
+            rows = details[day][i]
+            if rows:
+                path.parent.mkdir(exist_ok=True)
+                temp = path.with_suffix(f".{os.getpid()}.tmp")
+                temp.write_text(csv_text(rows), encoding="utf-8")
+                temp.replace(path)

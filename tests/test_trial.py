@@ -14,6 +14,7 @@ from trading.portfolio.book import equity, portfolio
 from trading.orchestration.session import tick
 from trading.storage.journal import connect, initialize
 from trading.storage.reports import report
+from trading.storage.daily import daily_details
 
 OPEN = datetime(2026, 12, 14, 9, 30, tzinfo=feed.NY)
 MIN = timedelta(minutes=1)
@@ -124,6 +125,34 @@ class JournalTest(unittest.TestCase):
         self.assertEqual([x[0] for x in self.db.execute("SELECT status FROM days")],
                          ["incomplete"]*2+["missed"]*3)
 
+    def test_daily_mixed_results(self):
+        for i in range(17):
+            at = OPEN+i*MIN
+            prices = (50, 50) if i < 15 else (50.5, 50.5) if i == 15 else (52, 49)
+            tick(self.db, at, {"AAPL": quote(at, prices[0]), "MSFT": quote(at, prices[1])})
+        stocks, trades = daily_details(self.db)[str(OPEN.date())]
+        self.assertEqual([s["Stock"] for s in stocks], ["AAPL", "MSFT"])
+        self.assertEqual([s["Day P&L ($)"] for s in stocks], [1.45, -1.54])
+        self.assertEqual(sorted(t["Exit reason"] for t in trades), ["stop", "target"])
+        self.assertEqual(self.db.execute("SELECT pnl_cents FROM days ORDER BY day").fetchone()[0], -9)
+
+    def test_overnight_contribution(self):
+        for i in range(16):
+            at = OPEN+i*MIN
+            tick(self.db, at, {"AAPL": quote(at, 50.5 if i == 15 else 50)})
+        second = self.sessions[1][0]
+        tick(self.db, second, {})
+        third = self.sessions[2][0]
+        tick(self.db, third, {"AAPL": quote(third, 51)})
+        reports = daily_details(self.db)
+        self.assertEqual(reports[str(OPEN.date())][0][0]["Day P&L ($)"], -0.03)
+        self.assertEqual(reports[str(second.date())][0][0]["Day P&L ($)"], 0)
+        stock, trades = reports[str(third.date())]
+        self.assertEqual(stock[0]["Day P&L ($)"], 0.48)
+        self.assertEqual(trades[0]["Realized ($)"], 0.45)
+        for day, pnl in self.db.execute("SELECT day,pnl_cents FROM days WHERE scans>0"):
+            self.assertEqual(reports[day][0][0]["Day P&L ($)"], pnl/100)
+
     def test_five_sessions(self):
         for start,end in self.sessions:
             for i in range(390):
@@ -134,6 +163,8 @@ class JournalTest(unittest.TestCase):
             tick(self.db, end)
         self.assertEqual(tick(self.db,end), "done")
         report(self.db,self.root)
+        self.assertTrue((self.root / str(OPEN.date()) / "stocks.csv").exists())
+        self.assertTrue((self.root / str(OPEN.date()) / "trades.csv").exists())
         self.assertEqual(len((self.root/"daily.csv").read_text().splitlines()),6)
         self.assertEqual(self.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0],97500)
         for status, buys, sells, pnl in self.db.execute("SELECT status,buys,sells,pnl_cents FROM days"):
@@ -151,5 +182,10 @@ class JournalTest(unittest.TestCase):
         with patch("trading.config.settings.ROOT", self.root):
             app = AppTest.from_file("../dashboard.py").run(timeout=60)
             self.assertFalse(app.exception)
-            self.assertEqual(app.metric[-1].value, "1")
-            self.assertEqual(len(app.dataframe), 4)
+            self.assertEqual(app.metric[3].value, "1")
+            self.assertEqual(app.selectbox[0].value, str(OPEN.date()))
+            self.assertEqual(app.dataframe[0].value.iloc[0]["Stock"], "AAPL")
+            self.assertEqual(len(app.get("download_button")), 2)
+            app.selectbox[0].select(str(self.sessions[1][0].date())).run()
+            self.assertFalse(app.exception)
+            self.assertFalse(app.get("download_button"))

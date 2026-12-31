@@ -5,6 +5,7 @@ import sqlite3
 import streamlit as st
 
 from trading.config import settings
+from trading.dashboard.daily import show_day
 from trading.market_data.alpaca import SYMBOLS
 from trading.portfolio.book import equity
 
@@ -45,6 +46,7 @@ def overview():
     path = portfolios[mode][0]
     db = sqlite3.connect(f"file:{path}?mode=ro", uri=True)
     db.row_factory = sqlite3.Row
+    db.execute("BEGIN")
     row = db.execute("SELECT config,book FROM trial").fetchone()
     if not row:
         st.info("Waiting for the first scheduled trial.")
@@ -61,7 +63,9 @@ def overview():
     st.caption(f"Last scan (New York)  {last[0] if last else 'None'} · Marks use the last valid bid.")
     if (settings.ROOT / "STOP").exists() or book["halted"]:
         st.warning("Entries halted. Exits require a running worker and fresh quotes.")
-    st.subheader("Daily results")
+    st.subheader("Daily report")
+    show_day(db, mode, LABELS[mode])
+    st.subheader("All sessions")
     results = []
     for r in db.execute("SELECT * FROM days ORDER BY day"):
         results.append(dict(session=r["day"], status=r["status"], scans=f"{r['scans']}/{r['expected']}",
@@ -70,6 +74,7 @@ def overview():
                             realized=None if not r["scans"] else r["realized_cents"]/100,
                             total_pnl=None if not r["scans"] else r["pnl_cents"]/100))
     st.dataframe(results, hide_index=True)
+    db.commit()
     if book["holdings"]:
         st.subheader("Positions · prices in cents")
         st.dataframe([dict(symbol=s, **p) for s,p in book["holdings"].items()])

@@ -33,6 +33,8 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 | [models/__main__.py](models/__main__.py) | Check the model with synthetic input using `python -m trading.models`. |
 | [portfolio/book.py](portfolio/book.py) | Create each virtual portfolio and calculate equity. |
 | [storage/journal.py](storage/journal.py) | Create SQLite tables, initialize trials and record assessments. |
+| [storage/daily.py](storage/daily.py) | Match buys to sales and calculate daily results by stock. |
+| [dashboard/daily.py](dashboard/daily.py) | Select a date and download stock and trade reports. |
 | [storage/reports.py](storage/reports.py) | Export daily results to CSV. |
 | [dashboard/overview.py](dashboard/overview.py) | Display portfolio comparisons, fills, reviews and errors in Streamlit. |
 

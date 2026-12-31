@@ -62,6 +62,10 @@ If the worker is already running, leave it running. In another terminal at the p
 
 ## Review the experiment
 
+Choose **Inspect portfolio → Daily report → Trading date** on the dashboard. The report shows gains and losses from closed trades, the change in unrealized profit or loss, and their sum for that session. Each stock row combines all its trades. Individual trades show prices in USD, shares, entry and exit times in New York, strategy and reasons. A position carried overnight contributes only its change since the preceding session to today's result. Its realized result covers the full holding period.
+
+Download the stocks and trades CSVs for the selected portfolio and date from the dashboard. The worker also writes these files under each portfolio directory in a YYYY-MM-DD folder after a session with positions or fills closes. The command below can regenerate missing files from the SQLite journals without starting a second worker.
+
 ```sh
 .venv/bin/python -m trading.trial report
 ```
