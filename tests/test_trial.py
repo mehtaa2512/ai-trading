@@ -1,0 +1,147 @@
+import json
+import tempfile
+import unittest
+from datetime import datetime, timedelta
+from pathlib import Path
+from unittest.mock import patch
+
+from trading.market_data import alpaca as feed
+from trading.agents.risk import size
+from trading.agents.technical import signals
+from trading.config.settings import DEFAULTS
+from trading.orchestration.pipeline import scan
+from trading.portfolio.book import equity, portfolio
+from trading.orchestration.session import tick
+from trading.storage.journal import connect, initialize
+from trading.storage.reports import report
+
+OPEN = datetime(2026, 12, 14, 9, 30, tzinfo=feed.NY)
+MIN = timedelta(minutes=1)
+CLOSE = OPEN + 390*MIN
+
+
+def quote(at, price=100):
+    return {"bp": price, "ap": price + .01, "bs": 2, "as": 3, "t": at.isoformat()}
+
+
+def sample(book, i, price=100, paused=False):
+    at = OPEN + i*MIN
+    events = scan(book, {"AAPL": quote(at, price)}, at, OPEN, CLOSE, DEFAULTS, paused)
+    return next(event for event in events if event[0] == "AAPL")
+
+
+def entered():
+    book = portfolio(DEFAULTS)
+    for i in range(15):
+        sample(book, i)
+    assert sample(book, 15, 101)[1] == "BUY"
+    return book
+
+
+class EngineTest(unittest.TestCase):
+    def test_signals(self):
+        self.assertEqual(signals([100]*16), [])
+        self.assertEqual(signals([100]*15+[101]),
+                         ["15m breakout", "5m momentum", "5/15 SMA crossover"])
+        self.assertEqual(signals([100]*15+[100.1])[:1], ["15m breakout"])
+
+    def test_risk(self):
+        book = portfolio(DEFAULTS)
+        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 10)
+        self.assertEqual(size(book, DEFAULTS, 10000, 8000, equity(book)), 2)
+        book["cash"] = 9999
+        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 0)
+
+    def test_gap_shutdown(self):
+        book = entered()
+        self.assertEqual(sample(book, 16, 80)[1:3], ("SELL", "daily loss"))
+        self.assertEqual(sample(book, 17, 103)[1:3], ("REJECT", "daily loss"))
+        self.assertLess(equity(book), 990000)
+
+    def test_exits(self):
+        self.assertEqual(sample(entered(), 16, 99)[2], "stop")
+        self.assertEqual(sample(entered(), 16, 104)[2], "target")
+        self.assertEqual(sample(entered(), 16, 101, True)[2], "emergency stop")
+        self.assertEqual(sample(entered(), 375, 101)[2], "closing window")
+
+    def test_stale(self):
+        book = entered()
+        results = scan(book, {"AAPL":quote(OPEN)}, OPEN+16*MIN, OPEN, CLOSE, DEFAULTS, True)
+        self.assertEqual(results[0][1], "SKIP")
+        self.assertIn("AAPL", book["holdings"])
+        self.assertNotIn("AAPL", book["history"])
+
+    @patch.dict("os.environ", APCA_API_KEY_ID="fake", APCA_API_SECRET_KEY="test")
+    @patch("trading.market_data.alpaca.HTTPSConnection")
+    def test_read_only(self, connection):
+        response = connection.return_value.getresponse.return_value
+        response.status = 200
+        response.read.return_value = b'{"quotes":{}}'
+        feed.quotes()
+        request = connection.return_value.request.call_args
+        self.assertEqual(request.args[0], "GET")
+        self.assertIn("/v2/stocks/quotes/latest?", request.args[1])
+        self.assertIn("feed=iex", request.args[1])
+        self.assertEqual(request.kwargs["headers"]["APCA-API-KEY-ID"], "fake")
+        response.status = 302
+        with self.assertRaises(OSError):
+            feed.quotes()
+
+
+class JournalTest(unittest.TestCase):
+    def setUp(self):
+        folder = tempfile.TemporaryDirectory()
+        self.addCleanup(folder.cleanup)
+        self.root = Path(folder.name)
+        self.db = connect(self.root)
+        self.sessions = [(OPEN+timedelta(days=i), CLOSE+timedelta(days=i)) for i in range(5)]
+        initialize(self.db, self.sessions, DEFAULTS)
+
+    def tearDown(self):
+        self.db.close()
+
+    def test_restart(self):
+        self.assertEqual(tick(self.db, OPEN-MIN), "waiting")
+        for i in range(16):
+            at = OPEN + i*MIN
+            tick(self.db, at, {"AAPL":quote(at, 101 if i == 15 else 100)})
+        self.db.close()
+        self.db = connect(self.root)
+        tick(self.db, at, {})
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0], 800)
+        tick(self.db, self.sessions[1][0], {"AAPL":quote(self.sessions[1][0])})
+        self.assertEqual(self.db.execute("SELECT reason FROM decisions WHERE action='SELL'").fetchone()[0],
+                         "overnight recovery")
+        tick(self.db, self.sessions[-1][1])
+        self.assertEqual([x[0] for x in self.db.execute("SELECT status FROM days")],
+                         ["incomplete"]*2+["missed"]*3)
+
+    def test_five_sessions(self):
+        for start,end in self.sessions:
+            for i in range(390):
+                at = start+i*MIN
+                price = 100 if i < 15 else 101 if i == 15 else 104
+                q = quote(at, price)
+                tick(self.db, at, dict.fromkeys(feed.SYMBOLS, q))
+            tick(self.db, end)
+        self.assertEqual(tick(self.db,end), "done")
+        report(self.db,self.root)
+        self.assertEqual(len((self.root/"daily.csv").read_text().splitlines()),6)
+        self.assertEqual(self.db.execute("SELECT COUNT(*) FROM decisions").fetchone()[0],97500)
+        for status, buys, sells, pnl in self.db.execute("SELECT status,buys,sells,pnl_cents FROM days"):
+            self.assertEqual((status,buys,sells), ("finished",10,10))
+            self.assertGreater(pnl,0)
+        book = json.loads(self.db.execute("SELECT book FROM trial").fetchone()[0])
+        self.assertEqual(book["cash"], DEFAULTS["capital"] +
+                         self.db.execute("SELECT SUM(pnl_cents) FROM days").fetchone()[0])
+
+    def test_dashboard(self):
+        from streamlit.testing.v1 import AppTest
+        for i in range(16):
+            at = OPEN+i*MIN
+            tick(self.db, at, {"AAPL": quote(at, 101 if i == 15 else 100)})
+        with patch("trading.config.settings.ROOT", self.root):
+            app = AppTest.from_file("../dashboard.py").run(timeout=60)
+            self.assertFalse(app.exception)
+            self.assertEqual(app.metric[-1].value, "1")
+            self.assertEqual(len(app.dataframe), 4)

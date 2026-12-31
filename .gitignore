@@ -1,0 +1,8 @@
+.env*
+!/.env.example
+.venv/
+.local/
+__pycache__/
+*.sqlite*
+.DS_Store
+.streamlit/secrets.toml
