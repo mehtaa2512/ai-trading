@@ -21,6 +21,8 @@ def connect(root=ROOT):
       evidence TEXT, result TEXT, error TEXT);
     CREATE TABLE IF NOT EXISTS entry_reviews(at TEXT, symbol TEXT, review_at TEXT,
       PRIMARY KEY(at, symbol));
+    CREATE TABLE IF NOT EXISTS shadow(at TEXT, symbol TEXT, metrics TEXT, PRIMARY KEY(at,symbol));
+    CREATE INDEX IF NOT EXISTS purchases ON decisions(at,symbol) WHERE action='BUY';
     CREATE TABLE IF NOT EXISTS errors(at TEXT, message TEXT);
     """)
     if "requested_quotes" not in {r[1] for r in db.execute("PRAGMA table_info(days)")}:

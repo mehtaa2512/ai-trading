@@ -54,3 +54,15 @@ The project root contains [start.zsh](../start.zsh) and the [dashboard entry poi
 Open **Multi-agent → Daily report → Research tool usage**. Select a New York trading date or include all dates. Expand **Tool calls and decisions** to export the CSV. Each validated, deduplicated call records its data source, elapsed time, availability, model and review time. An empty response can be legitimate, for example when no earnings are scheduled. FMP counts measure uncached fetch attempts, including failures. A rejected plan can fail a review before any tools run.
 
 The journal links each simulated purchase to the exact review used at entry. Stock tools apply to their requested symbol, and shared tools cover all symbols in the review. Realized results appear when positions close, under the original review date. Several tools can share a trade. These associations do not measure incremental profit from a tool.
+
+### Shadow signals for A, B and C
+
+Open **Daily report → Shadow signals** after the first purchase. The worker groups purchases across portfolios by New York entry minute and fetches historical IEX bars in a separate thread. It checks each entry against three experimental rules.
+
+- **Volume** requires cumulative share volume at least 1.5 times the mean through the same elapsed minute of five previous sessions long enough to compare.
+- **Above VWAP** requires the entry quote midpoint to exceed the session average of minute VWAPs weighted by their share volumes.
+- **Market** requires both SPY and QQQ to close the latest available completed minute above their respective first regular-session opens.
+
+The entry minute is excluded. Each window requires data within the first five and last three minutes. IEX reflects one venue and bars can be sparse or revised. This is a retrospective check of purchased stocks only. No signal changes trades, ranking, model prompts or risk limits. The worker requests one Alpaca calendar, one shared benchmark batch and one history per distinct stock per purchase minute, plus any pagination. It adds no FMP or model calls.
+
+**All three** requires complete inputs. Pending and unknown signals leave trades unchanged. P&L change is the negative of the realized P&L on skipped trades grouped by purchase date, including subsequent exits. Open trades are excluded. This comparison holds all other trades fixed and cannot predict returns from reallocating capital. Download the entry CSV for individual decisions.

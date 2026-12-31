@@ -8,6 +8,7 @@ from trading.config import settings
 import streamlit as st
 
 from trading.dashboard.tool_usage import show_tools
+from trading.storage.shadow import comparison
 from trading.storage.watchlists import load
 from trading.storage.daily import csv_text, daily_details
 
@@ -98,3 +99,17 @@ def show_day(db, mode, label):
         st.dataframe(rows, hide_index=True, column_config=money)
         st.download_button(f"Download {name} CSV", csv_text(rows),
                            file_name=f"{mode}-{day}-{name}.csv", mime="text/csv", on_click="ignore")
+
+    summary, entries = comparison(db, day)
+    if entries:
+        with st.expander("Shadow signals · experimental entry filters"):
+            st.caption("Entries qualify with relative volume ≥ 1.5× the average at this time over five prior "
+                       "sessions, entry midpoint above session VWAP, and both SPY and QQQ up from the open. "
+                       "Uses completed IEX minutes before each purchase. All three requires full data.")
+            st.dataframe(summary, hide_index=True)
+            st.caption("P&L change removes skipped closed trades from the original entries. Positive "
+                       "means avoided net losses. Unknown entries stay in. No replacement trades, "
+                       "capital reuse or changes to actual decisions. Rows overlap.")
+            st.dataframe(entries, hide_index=True)
+            st.download_button("Download shadow signals CSV", csv_text(entries),
+                               file_name=f"{mode}-{day}-shadow.csv", mime="text/csv", on_click="ignore")

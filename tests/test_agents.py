@@ -119,6 +119,8 @@ class AgentTests(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         from trading.storage.journal import log
         root = Path(self.dbs["rules"].execute("PRAGMA database_list").fetchone()[2]).parent
+        log(self.dbs["agents"], OPEN, "tools", "fixture", {},
+            [dict(name="get_company_news", symbol="AAPL", status="ok", source="Alpaca", elapsed_ms=42)])
         # The launcher stores portfolio B and C in subdirectories of A.
         for mode in ("agents", "review"):
             log(self.dbs[mode], OPEN, mode, "fixture", {},
@@ -128,9 +130,7 @@ class AgentTests(unittest.TestCase):
             app = AppTest.from_file("../dashboard.py").run(timeout=60)
             self.assertFalse(app.exception)
             self.assertEqual(app.radio[0].value, "agents")
-            self.assertEqual(len(app.expander), 1)
-            log(self.dbs["agents"], OPEN, "tools", "fixture", {},
-                [dict(name="get_company_news", symbol="AAPL", status="ok", source="Alpaca", elapsed_ms=42)])
+            self.assertEqual(len(app.expander), 3)
             app.checkbox(key="tools_all_days").check().run(timeout=30)
             self.assertFalse(app.exception)
             self.assertTrue(any("Tool calls and decisions" in e.label for e in app.expander))

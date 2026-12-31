@@ -51,3 +51,20 @@ def assets():
 def snapshots(symbols):
     return read("data.alpaca.markets", "/v2/stocks/snapshots",
                 symbols=",".join(symbols), feed="iex")
+
+
+def minute_bars(symbols, start, cutoff):
+    """IEX minute bars before the entry minute, including all pages."""
+    params = dict(symbols=",".join(symbols), timeframe="1Min", feed="iex",
+                  start=start.isoformat(), end=(cutoff-timedelta(seconds=1)).isoformat(),
+                  adjustment="raw", limit=10000)
+    result = {s: [] for s in symbols}
+    for _ in range(5):
+        page = read("data.alpaca.markets", "/v2/stocks/bars", **params)
+        for symbol, rows in page["bars"].items():
+            result[symbol].extend(rows)
+        token = page.get("next_page_token")
+        if not token:
+            return result
+        params["page_token"] = token
+    raise ValueError("Incomplete minute history")

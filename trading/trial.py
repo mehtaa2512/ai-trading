@@ -11,6 +11,7 @@ from pathlib import Path
 from .agents.universe import universe
 from .agents.tools import ResearchTools
 from .orchestration.watchlist import DailyWatchlist
+from .orchestration.shadow import ShadowMonitor
 from .config.credentials import load_paper_keys
 from .config.settings import DEFAULTS, MODES, ROOT, directory
 from .market_data import alpaca as feed
@@ -29,7 +30,7 @@ def now():
 
 def heartbeat(coordinator, state, watchlist):
     at = now()
-    data = dict(screen_error=watchlist.error, screening=bool(watchlist.pending),
+    data = dict(shadow_signals=True, screen_error=watchlist.error, screening=bool(watchlist.pending),
                 selection="daily-v1", research_tools=True, tool_monitoring=True, fundamentals=coordinator.tools.fmp, listed=len(watchlist.current["stocks"]) if watchlist.current else 0,
                 at=at.isoformat(), state=state, version=VERSION,
                 model=coordinator.decision.model.name, paid=bool(coordinator.challenge),
@@ -112,6 +113,7 @@ def run():
         raise SystemExit("Set FMP_API_KEY or disable TRADING_FMP")
     tools = ResearchTools(fmp=enable_fmp)
     coordinator = Orchestrator(databases, configured_model(), Challenge() if paid else None, tools)
+    shadow = ShadowMonitor(databases)
     print("Optional OpenAI veto:", "enabled" if paid else "disabled")
     print("Review model:", coordinator.decision.model.name)
     print("Local simulation. Scheduled sessions:", db.execute(
@@ -147,6 +149,10 @@ def run():
                             conn.execute("INSERT INTO errors VALUES(?,?)", (now().isoformat(), message))
                 else:
                     process_quotes(coordinator, now(), raw, flag.exists(), selected=selected)
+            try:
+                shadow.update()
+            except Exception as exc:
+                print("Shadow monitoring unavailable", type(exc).__name__, flush=True)
             for mode, conn in databases.items():
                 report(conn, directory(mode))
             if "poll" not in states:
@@ -157,15 +163,19 @@ def run():
                 time.sleep(2)
                 continue
             if all(state == "done" for state in states):
-                if coordinator.after_close:
+                if coordinator.after_close or shadow.pending:
                     time.sleep(2)
                     continue
                 print("Trial ended. Review the three daily reports.")
                 return
             time.sleep(60 - time.time() % 60)
     finally:
+        shadow.close()
         watchlist.close()
         coordinator.close()
+        for conn in databases.values():
+            conn.close()
+        lock.close()
 
 
 if __name__ == "__main__":

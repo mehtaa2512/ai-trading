@@ -22,6 +22,8 @@ The decision agent sends candidate data to local Qwen in background batches of u
 
 A recommendation is usable on a later scan for at most five minutes. The position state must match, the bid must remain within 0.5%, and a proposed entry must still have a matching technical signal. Invalid or failed inference blocks new AI entries. A failed or stale news fetch blocks new multi-agent entries. Review inputs, outputs and failures appear in the dashboard and the assessments table. Restarting clears in-memory reviews.
 
+After the first purchase, open **Daily report → Shadow signals** to inspect [relative volume, VWAP and market trend](trading/README.md#shadow-signals-for-a-b-and-c). These experimental filters leave trades unchanged. Portfolio C also includes **Research tool usage** with a downloadable call history.
+
 ## Daily stock selection
 
 The [selector](trading/agents/universe.py) screens active, tradable NYSE and Nasdaq listings from Alpaca. A symbol and name filter targets common shares, ordinary shares and depositary shares. This heuristic can miss listings or misclassify securities. There are no permanent watchlist slots.
@@ -50,7 +52,7 @@ Only portfolio C uses [Ollama tool calling](https://docs.ollama.com/capabilities
 
 Each batch permits up to four calls. Ticker arguments must match the current shortlist. Results are cached by day and resource, and each tool result is limited to 1,800 bytes. No arbitrary URLs, shell commands, credentials, SQL or order actions are available. The **Research and model reviews** panel records calls and returned evidence under **tools**. A failed requested lookup forces WAIT or HOLD for affected tickers. An empty successful search means no matching evidence. Protective exits remain independent.
 
-Financial Modeling Prep is disabled by default. It requires separate access to [income statements](https://site.financialmodelingprep.com/developer/docs/stable/income-statement) and the [earnings calendar](https://site.financialmodelingprep.com/developer/docs/stable/earnings-calendar). If authorized, set TRADING_FMP=1 and FMP_API_KEY in the local .env and restart the worker. Confirm plan limits first. Only the statement ticker or calendar date range is sent to FMP with its own API key. Live FMP access has not been verified.
+Financial Modeling Prep is disabled by default. It requires separate access to [income statements](https://site.financialmodelingprep.com/developer/docs/stable/income-statement) and the [earnings calendar](https://site.financialmodelingprep.com/developer/docs/stable/earnings-calendar). If authorized, set TRADING_FMP=1 and FMP_API_KEY in the local .env and restart the worker. Confirm plan limits first. Only the statement ticker or calendar date range is sent to FMP with its own API key. Both endpoints responded in the December 31, 2026 readiness check.
 
 ## Guardrails in paper-v3
 
