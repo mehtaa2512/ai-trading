@@ -1,12 +1,12 @@
 # US equities · local paper trial
 
-This first milestone uses real-time [Alpaca IEX quotes](https://docs.alpaca.markets/reference/stocklatestquotes-1) and the [market calendar](https://docs.alpaca.markets/us/reference/getcalendar-1). The worker also reads [Alpaca news](https://docs.alpaca.markets/reference/news-3). All broker requests are GET requests. No account balances, orders, deposits or transfers are involved. All fills and the $10,000 virtual portfolio live in SQLite on this Mac.
+This first milestone uses real-time [Alpaca IEX quotes](https://docs.alpaca.markets/reference/stocklatestquotes-1) and the [market calendar](https://docs.alpaca.markets/us/reference/getcalendar-1). The worker also reads [Alpaca news](https://docs.alpaca.markets/reference/news-3). All broker requests are GET requests. No account balances, orders, deposits or transfers are involved. All fills and the $1,000 virtual portfolio live in SQLite on this Mac.
 
 See the [code map](trading/README.md) for a file-by-file guide and the order in which the agents run.
 
 ## Seven agents and three independent portfolios
 
-Each portfolio starts with $10,000 virtual cash. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
+Each portfolio starts with $1,000 virtual cash. At the default 10% allocation limit, a new portfolio can spend up to $100 per stock, including slippage. Whole shares above that budget are skipped. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
 
 | Dashboard | Entry and exit policy | Storage under .local/trial |
 |---|---|---|

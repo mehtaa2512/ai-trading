@@ -47,8 +47,8 @@ class AgentTests(unittest.TestCase):
 
     def cycle(self, i):
         at = OPEN+i*MIN
-        raw = {"AAPL": quote(at, 100 if i < 15 else 101),
-               "MSFT": quote(at, 100 if i < 15 else 100.6)}
+        raw = {"AAPL": quote(at, 50 if i < 15 else 50.5),
+               "MSFT": quote(at, 50 if i < 15 else 50.3)}
         process_quotes(self.co, at, raw)
         self.flush(at)
 
@@ -79,7 +79,7 @@ class AgentTests(unittest.TestCase):
         for i in range(15):
             self.cycle(i)
         at = OPEN+15*MIN
-        process_quotes(self.co, at, {"AAPL": quote(at, 101)})
+        process_quotes(self.co, at, {"AAPL": quote(at, 50.5)})
         with self.assertRaises(ValueError):
             self.co.pending["review"][0].result(timeout=3)
         self.co.collect(at)
@@ -108,7 +108,7 @@ class AgentTests(unittest.TestCase):
     def test_emergency_exit_without_model(self):
         book = entered()
         at = OPEN+16*MIN
-        events = scan(book, {"AAPL":quote(at, 101)}, at, OPEN, CLOSE, DEFAULTS,
+        events = scan(book, {"AAPL":quote(at, 50.5)}, at, OPEN, CLOSE, DEFAULTS,
                       True, mode="agents")
         self.assertEqual(events[0][1:3], ("SELL", "emergency stop"))
         self.assertFalse(book["holdings"])

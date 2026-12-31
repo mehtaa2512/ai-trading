@@ -2,7 +2,7 @@
 from pathlib import Path
 
 
-DEFAULTS = dict(capital=1_000_000, risk=50, daily_loss=100, allocation=1000,
+DEFAULTS = dict(capital=100_000, risk=50, daily_loss=100, allocation=1000,
                 positions=5, entries=10, stop=100, target=200, slip=2,
                 max_age=30, max_spread=20)
 

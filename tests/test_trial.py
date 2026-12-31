@@ -20,11 +20,11 @@ MIN = timedelta(minutes=1)
 CLOSE = OPEN + 390*MIN
 
 
-def quote(at, price=100):
+def quote(at, price=50):
     return {"bp": price, "ap": price + .01, "bs": 2, "as": 3, "t": at.isoformat()}
 
 
-def sample(book, i, price=100, paused=False):
+def sample(book, i, price=50, paused=False):
     at = OPEN + i*MIN
     events = scan(book, {"AAPL": quote(at, price)}, at, OPEN, CLOSE, DEFAULTS, paused)
     return next(event for event in events if event[0] == "AAPL")
@@ -34,7 +34,7 @@ def entered():
     book = portfolio(DEFAULTS)
     for i in range(15):
         sample(book, i)
-    assert sample(book, 15, 101)[1] == "BUY"
+    assert sample(book, 15, 50.5)[1] == "BUY"
     return book
 
 
@@ -47,22 +47,30 @@ class EngineTest(unittest.TestCase):
 
     def test_risk(self):
         book = portfolio(DEFAULTS)
-        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 10)
-        self.assertEqual(size(book, DEFAULTS, 10000, 8000, equity(book)), 2)
+        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 1)
+        self.assertEqual(size(book, DEFAULTS, 10000, 8000, equity(book)), 0)
         book["cash"] = 9999
         self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 0)
 
+    def test_default_whole_share_limit(self):
+        book = portfolio(DEFAULTS)
+        self.assertEqual(equity(book), 100_000)
+        for i in range(15):
+            sample(book, i, 99)
+        self.assertEqual(sample(book, 15, 100)[1:3], ("REJECT", "insufficient budget"))
+        self.assertEqual(book["cash"], 100_000)
+
     def test_gap_shutdown(self):
         book = entered()
-        self.assertEqual(sample(book, 16, 80)[1:3], ("SELL", "daily loss"))
-        self.assertEqual(sample(book, 17, 103)[1:3], ("REJECT", "daily loss"))
-        self.assertLess(equity(book), 990000)
+        self.assertEqual(sample(book, 16, 40)[1:3], ("SELL", "daily loss"))
+        self.assertEqual(sample(book, 17, 51.5)[1:3], ("REJECT", "daily loss"))
+        self.assertLess(equity(book), 99000)
 
     def test_exits(self):
-        self.assertEqual(sample(entered(), 16, 99)[2], "stop")
-        self.assertEqual(sample(entered(), 16, 104)[2], "target")
-        self.assertEqual(sample(entered(), 16, 101, True)[2], "emergency stop")
-        self.assertEqual(sample(entered(), 375, 101)[2], "closing window")
+        self.assertEqual(sample(entered(), 16, 49.5)[2], "stop")
+        self.assertEqual(sample(entered(), 16, 52)[2], "target")
+        self.assertEqual(sample(entered(), 16, 50.5, True)[2], "emergency stop")
+        self.assertEqual(sample(entered(), 375, 50.5)[2], "closing window")
 
     def test_stale(self):
         book = entered()
@@ -104,7 +112,7 @@ class JournalTest(unittest.TestCase):
         self.assertEqual(tick(self.db, OPEN-MIN), "waiting")
         for i in range(16):
             at = OPEN + i*MIN
-            tick(self.db, at, {"AAPL":quote(at, 101 if i == 15 else 100)})
+            tick(self.db, at, {"AAPL":quote(at, 50.5 if i == 15 else 50)})
         self.db.close()
         self.db = connect(self.root)
         tick(self.db, at, {})
@@ -120,7 +128,7 @@ class JournalTest(unittest.TestCase):
         for start,end in self.sessions:
             for i in range(390):
                 at = start+i*MIN
-                price = 100 if i < 15 else 101 if i == 15 else 104
+                price = 50 if i < 15 else 50.5 if i == 15 else 52
                 q = quote(at, price)
                 tick(self.db, at, dict.fromkeys(feed.SYMBOLS, q))
             tick(self.db, end)
@@ -139,7 +147,7 @@ class JournalTest(unittest.TestCase):
         from streamlit.testing.v1 import AppTest
         for i in range(16):
             at = OPEN+i*MIN
-            tick(self.db, at, {"AAPL": quote(at, 101 if i == 15 else 100)})
+            tick(self.db, at, {"AAPL": quote(at, 50.5 if i == 15 else 50)})
         with patch("trading.config.settings.ROOT", self.root):
             app = AppTest.from_file("../dashboard.py").run(timeout=60)
             self.assertFalse(app.exception)
