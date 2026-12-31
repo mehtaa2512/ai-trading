@@ -4,6 +4,8 @@ This first milestone uses real-time [Alpaca IEX quotes](https://docs.alpaca.mark
 
 See the [code map](trading/README.md) for a file-by-file guide and the order in which the agents run.
 
+See the [future plan](FUTURE_PLAN.md) for trial milestones, recovery policies and strategy experiments.
+
 ## Seven agents and three independent portfolios
 
 Each portfolio starts with $1,000 virtual cash. At the default 10% allocation limit, a new portfolio can spend up to $100 per stock, including slippage. Whole shares above that budget are skipped. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
