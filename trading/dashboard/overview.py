@@ -7,6 +7,7 @@ import streamlit as st
 
 from trading.config import settings
 from trading.dashboard.daily import show_day
+from trading.dashboard.learning import show_learning
 from trading.portfolio.book import equity
 from trading.portfolio.objective import daily_result
 
@@ -40,6 +41,9 @@ def overview():
         paid = "enabled" if info["paid"] else "off"
         st.caption(f"Worker {info['state']} · {info['model']} · {info['version']} · "
                    f"OpenAI {paid} · Last heartbeat {info['at'][:19]} ET")
+        if "learning" in info:
+            st.caption(f"Orchestrator · Learning {info['learning']} · "
+                       f"Quiet review deferrals since startup {info['deferred_reviews']}")
         if info.get("research_tools"):
             extra = "on" if info.get("fundamentals") else "off"
             st.caption(f"Portfolio C · Read-only research tools on · FMP financials and earnings {extra}")
@@ -75,6 +79,10 @@ def overview():
     config, book = map(json.loads, row)
     value = equity(book)
     a, b, c, d = st.columns(4)
+    if mode == "rules":
+        st.caption("Python strategy · " + config.get("rules_strategy", "original"))
+    elif mode == "agents":
+        st.caption("Portfolio C strategy · " + config.get("agents_strategy", "v8"))
     a.metric("Virtual equity", f"${value/100:,.2f}")
     b.metric("Trial P&L", f"${(value-config['capital'])/100:,.2f}")
     c.metric("Cash", f"${book['cash']/100:,.2f}")
@@ -85,6 +93,8 @@ def overview():
         st.warning("Entries halted. Exits require a running worker and fresh quotes.")
     st.subheader("Daily report")
     show_day(db, mode, LABELS[mode])
+    if mode == "agents":
+        show_learning(settings.directory(mode) / "learning.sqlite")
     st.subheader("All sessions")
     results = []
     for r in db.execute("SELECT * FROM days ORDER BY day"):

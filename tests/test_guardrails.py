@@ -79,6 +79,7 @@ class Guardrails(unittest.TestCase):
         for i in range(16):
             at = OPEN+i*MIN
             raw = {s: quote(at, price + (i == 15)) for s,price in [("AAPL", 200), ("INTC", 10)]}
+            raw.update({s: quote(at) for s in ("IBM", "AMD", "MSFT")})
             scan(book, raw, at, OPEN, CLOSE, DEFAULTS, mode="agents", shortlist=shortlist)
         self.assertEqual(list(shortlist), ["INTC"])
         obs = {"AAPL": {"change_bps": 60}, "INTC": {"change_bps": 50}}

@@ -38,16 +38,19 @@ class ToolUsageTest(unittest.TestCase):
         self.assertFalse(usage(self.db, "2026-12-15")["calls"])
 
     def test_entry_review_scope_and_realized_result(self):
+        def snapshot(at, price):
+            return {"AAPL": quote(at, price), **{s: quote(at) for s in ("IBM", "AMD", "MSFT", "F")}}
+
         for i in range(15):
             at = OPEN+i*MIN
-            tick(self.db, at, {"AAPL": quote(at, 10)}, mode="agents")
+            tick(self.db, at, snapshot(at, 10), mode="agents")
         review = Review(at, {"AAPL": dict(held=False, entry=None, signals=["15m breakout"], bid=1010)},
                         {"AAPL": Verdict("BUY", 90, "test", priority=3)})
         log(self.db, at, "tools", "qwen", {}, [
             dict(name="get_company_news", symbol="MSFT", status="ok"),
             dict(name="get_market_sentiment", symbol=None, status="ok")])
         log(self.db, at, "agents", "qwen", {}, {"AAPL": {"action":"BUY", "score":90}, "MSFT":{"action":"WAIT"}})
-        tick(self.db, at+MIN, {"AAPL": quote(at+MIN, 10.1)}, mode="agents", review=review)
+        tick(self.db, at+MIN, snapshot(at+MIN, 10.1), mode="agents", review=review)
         report = usage(self.db)
         self.assertEqual([r["symbol"] for r in report["decisions"] if r["eligible"]], ["AAPL"])
         self.assertEqual([r["symbol"] for r in report["decisions"] if r["bought"]], ["AAPL"])

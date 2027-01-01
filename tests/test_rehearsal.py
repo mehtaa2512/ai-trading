@@ -1,4 +1,5 @@
 """Accelerated worker rehearsal. No live credentials, requests or trial files."""
+import csv
 import json
 import os
 import sys
@@ -20,6 +21,7 @@ from trading.models.ollama import DAILY_FIELDS
 from trading.storage.journal import connect, initialize
 from trading.storage.tool_usage import usage
 from trading.storage.shadow import comparison
+from trading.storage.learning import connect_memory, lessons
 
 OPEN = datetime(2027, 1, 4, 9, 30, tzinfo=trial.feed.NY)
 DAY = timedelta(days=1)
@@ -41,6 +43,9 @@ class ScriptedModel:
                 row.update(priority=4, sentiment="unknown", citation=0, research="fixture")
             rows.append(row)
         return {"reviews": rows}
+
+    def propose_experiment(self, prompt, schema, evidence):
+        return dict(rule="observe", rationale="Rehearsal", limitation="Synthetic quotes")
 
     def evaluate_day(self, facts):
         return dict.fromkeys(DAILY_FIELDS, "fixture")
@@ -105,6 +110,8 @@ class Rehearsal(unittest.TestCase):
             heartbeat(coordinator, state, watchlist)
             futures = [item[0] for item in (*coordinator.pending.values(),
                                              *coordinator.after_close.values())]
+            if coordinator.learning_job:
+                futures.append(coordinator.learning_job)
             if watchlist.pending:
                 futures.append(watchlist.pending)
             self.assertFalse(wait(futures, timeout=5).not_done)
@@ -127,7 +134,10 @@ class Rehearsal(unittest.TestCase):
                 time=SimpleNamespace(sleep=advance, time=lambda: 0), heartbeat=synchronize,
                 configured_model=lambda: model, load_paper_keys=lambda: None), patch.multiple(
                 trial.feed, assets=lambda: assets, snapshots=snapshots, quotes=quotes,
-                news=lambda *args: []), patch("trading.agents.universe.datetime", Clock), \
+                minute_bars=lambda names, start, end: {
+                    s: [dict(t=(end-i*MIN).isoformat(), c=10, v=300 if s == symbols[50] and i <= 5 else 100,
+                             vw=10) for i in range(1, 16)]
+                    for s in names}, news=lambda *args: []), patch("trading.agents.universe.datetime", Clock), \
                 patch("trading.orchestration.shadow.evaluate", indicators), \
                 patch.object(fundamentals, "calendar", calendar), \
                 patch.dict(os.environ, TRADING_FMP="1", FMP_API_KEY="fixture", TRADING_OPENAI_REVIEW="0"), \
@@ -135,6 +145,14 @@ class Rehearsal(unittest.TestCase):
             with self.assertRaises(Restart):
                 trial.run()
             trial.run()
+            memory = connect_memory(root/"agents"/"learning.sqlite")
+            self.addCleanup(memory.close)
+            records = lessons(memory)
+            self.assertEqual([r["day"] for r in records], ["2027-01-04", "2027-01-05"])
+            for row in records:
+                self.assertEqual(row["error"], "")
+                self.assertEqual(row["proposal"]["rule"], "observe")
+                self.assertEqual(row["attempts"], 1)
             for mode in settings.MODES:
                 path = settings.directory(mode)
                 db = connect(path)
@@ -154,7 +172,14 @@ class Rehearsal(unittest.TestCase):
                     self.assertEqual(summary[-1]["Closed"], sells)
                     balance += pnl
                     self.assertEqual(balance, equity)
-                    for kind in ("stocks", "trades"):
+                    if mode == "rules":
+                        self.assertTrue((path/day/"python_comparison.csv").stat().st_size)
+                        with (path/day/"watchlist_rotation.csv").open() as file:
+                            rotations = list(csv.DictReader(file))
+                        self.assertGreaterEqual(len(rotations), 24)
+                        self.assertEqual(rotations[1]["Added"], symbols[50])
+                        self.assertEqual(rotations[1]["Recent RVOL"], "125")
+                    for kind in ("stocks", "trades", "strategies"):
                         self.assertTrue((path/day/f"{kind}.csv").stat().st_size)
                 self.assertEqual(db.execute("SELECT count(*) FROM assessments WHERE agent='daily' "
                                             "AND error=''").fetchone()[0], 2)

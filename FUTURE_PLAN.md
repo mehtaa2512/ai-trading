@@ -6,6 +6,60 @@ Updated January 1, 2027 · Local paper trial · January 4–15, 2027
 
 See the [original MVP](PROJECT_MVP.md), [code map](trading/README.md) and [operating guide](README.md). The sections below separate established rules, completed engineering, evidence and proposed work.
 
+**2027-01-01** · [Intraday Signal Postmortem and GitHub skills reviewed](TRADING_SKILLS.md) covers the 5, 15 and 30-minute diagnostics, replay checks and future candidates.
+
+**2027-01-01** · [Portfolio C learning agent](TRADING_SKILLS.md#2027-01-01--portfolio-c-learning-agent) records Qwen research proposals, checks later sessions and requires explicit review. Trading rules stay unchanged.
+
+## January 1, 2027 · C v9.1 leadership evidence
+
+Owner Codex · Baseline `1aa7728` plus local C v9 and intraday-v1 · Keep v9.1 experimental. Leave the scheduled trial unchanged.
+
+Test whether bid trends, drawdown and recovery, completed relative volume, session VWAP, break-even price and time to the exit window help distinguish a temporary pullback from a reversal. The daily report now pairs each nomination and model verdict with the next scan. Keep the 60-point minimum, one purchase per ticker and Python-controlled exits. See the [operating guide](README.md#portfolio-c-v91--price-path-and-trading-costs).
+
+On December 16, 30 and 31, the same rotating historical lists and independent $200 starts produced summed net results of −$0.49 for A, −$2.00 for C v8, $0 for C v9 and −$0.55 for C v9.1. Of ten v9.1 reviews, only IREN on December 31 was approved. Its exit lost $0.55. The December 31 tape omitted the first minute. The candidate pools were limited to 76, 94 and 102 stocks. Separately, on the December 17 fixed opening list, A earned $0.82 on six trades while v9.1 declined all eight nominations. No model review failed across the 18 v9.1 decisions. These samples do not demonstrate profitable selection. Compare the incremental value of AI vetoes on new data before considering adoption.
+
+Reconciled the journals, selected symbols, quotes, review timestamps, cash and exits. Tests cover no lookahead, incomplete data, session timing, break-even rounding, parity with v9 nominations, bar request failure and prompt isolation. The suite ran 90 tests with 89 passing and one optional skip. The working tree passed `git diff --check`.
+
+## January 1, 2027 · Profit prompt experiment
+
+Owner Codex · Baseline local C v9 on top of `1aa7728` · Keep the existing prompt.
+
+The existing objective already prioritizes net paper profit. A separate local Qwen prompt compared buying with holding cash, explicitly weighed missed profit and clarified the five- and ten-minute windows. The experiment reused the ten December 16, 30 and 31 nominations and archived research, refreshing simulated portfolio context after fills. Thresholds, next-minute confirmation and risk limits stayed fixed. Two WAIT decisions became BUY. EXC lost $0.16 on December 16 and IREN lost $0.55 on December 31. December 30 stayed flat. The sum across three separate $200 starts fell from $0 to −$0.71. December 31 lacked the first minute. This small, previously inspected sample cannot establish an advantage. All three profitable single-approval alternatives were mutually exclusive IREN entries on December 16. Test richer price-path and volume evidence on other sessions before changing policy.
+
+## January 1, 2027 · Portfolio C v9
+
+Owner Codex · Baseline `1aa7728` plus local paper-v8 and intraday-v1 · Keep v9 opt-in.
+
+Test whether Qwen can improve A’s hourly leadership choices by vetoing weak entries. Python alone nominates one stock per half-hour, confirms it the next minute, prevents repeat purchases and manages exits. The model receives five-minute evidence and bounded research. Separate v8 short-term entry filters and model sales remain in v8. The scheduled trial stays unchanged.
+
+In isolated December 16, 30 and 31 replays, Qwen chose WAIT for all ten nominations. Six still qualified one scan later. V9 held cash throughout, so these runs provide no evidence of profitable fills. A earned $0.15, $0.00 and −$0.64 respectively on separate $200 starts. Pools covered 76, 94 and 102 stocks. December 31 missed the opening minute. Scripted checks covered approvals, vetoes, expiry, limits, exits and restart. The suite ran 85 tests with 84 passing and one optional skip.
+
+## January 1, 2027 · P0 intraday discovery
+
+Owner Codex · Baseline `1aa7728` plus local paper-v8 · Decision to retain `intraday-v1` for the paper trial.
+
+The opening list excluded every later arrival even though the snapshot screen covered roughly 3,280 stocks in six December samples. Refreshing about every 15 minutes may surface emerging moves while they still have time to qualify. The shared screen keeps 50 names when available and replaces at most five per refresh. The opening top 25 and eligible additions get time for leadership confirmation. The [operating guide](README.md#daily-stock-selection) describes the experimental volume, VWAP, breakout, recovery and news weights. Keep all three existing portfolios and risk limits.
+
+Acceptance checks covered bounded completed bars, future news and bar exclusion, rotation, stale results, outages, restart, uninterrupted holdings exits, consecutive history and point-in-time comparison with fractional eligibility. The scripted two-session rehearsal rotated a stock from outside the opening 50, recorded 390 scans and then 389 with an injected outage in each portfolio, and closed all positions. The suite ran 80 tests with 79 passing and one optional integration skipped. `git diff --check` passed. After the idle worker restart a single lock holder reported `intraday-v1`, paid review disabled and the same pretrial balances and schedule.
+
+Review the dated rotation and coverage export alongside missed quotes and incomplete comparisons. December tapes lack point-in-time quotes outside their original lists. No P0 performance conclusion is available.
+
+## January 1, 2027 · Single orchestrator, paper-v8
+
+[Five responsibilities](README.md#one-orchestrator-and-five-responsibilities) share one scheduler. This version integrates after-close learning, limits repetitive HOLD reviews and records P&L by signal combination. Rebounds are tagged for evaluation only. The previous v6 and v7 replays remain separate evidence. Compare review counts, exit latency, missed signals, execution costs and drawdown on common dates before drawing conclusions about returns.
+
+## January 1, 2027 · Python strategy experiment
+
+A pullback prototype lost all five trades in development and was discarded. Portfolio A now supports [hourly leadership](README.md#portfolio-a--hourly-leadership-experiment). Keep B and C unchanged. Compare the original and new Python strategies automatically after close. No additional inference or data requests are needed for the comparison.
+
+| December 2026 sample | Original | Hourly leadership |
+|---|---:|---:|
+| 14, 15, 16, 30 and 31 · development | −$17.89 | −$1.81 |
+| 17 · one reserved date | +$4.18 | +$0.82 |
+| 17 · doubled slippage | +$4.11 | +$0.59 |
+
+Independent $200 starts, historical IEX quotes, current listing and fractional eligibility. December 14, 15 and 31 each missed one opening minute. Average exposure on development dates fell from $145.75 to $20.19. December 30 included an unusually wide FTS exit spread in the original strategy. The reserved session had 390 scans and six leadership trades. Its positive result does not establish an edge. Review additional untouched sessions, cost sensitivity, time invested and drawdown before considering any change to B or C.
+
 ## Established baseline
 
 The objective is to maximize expected daily net paper profit subject to existing controls. A completed session needs at least 10% net profit on opening equity to pass. Higher returns count in full. Report missed and incomplete sessions separately. The model cannot change limits or chase losses. Profitability remains unproven.

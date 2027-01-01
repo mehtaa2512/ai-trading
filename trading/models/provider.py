@@ -12,6 +12,8 @@ class ReviewModel(Protocol):
 
     def evaluate_day(self, evidence: dict) -> dict: ...
 
+    def propose_experiment(self, prompt: str, schema: dict, evidence: dict) -> dict: ...
+
 
 def configured_model() -> ReviewModel:
     from .ollama import Ollama

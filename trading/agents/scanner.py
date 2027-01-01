@@ -25,6 +25,8 @@ class MarketScanner:
             return None
         if minute != book.get("minute", -1) + 1:
             book["history"].clear()
+        for symbol in book["history"].keys() - raw.keys():
+            del book["history"][symbol]
         book["minute"] = minute
         quotes = {s: price_pair(raw.get(s), now, opening, config) for s in dict.fromkeys([*raw, *book["holdings"]])}
         for symbol, position in book["holdings"].items():

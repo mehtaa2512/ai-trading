@@ -5,13 +5,11 @@ import os
 import json
 import time
 from datetime import datetime
-from http.client import HTTPException
 from pathlib import Path
 
 from .agents.universe import universe
+from .agents.leadership import HYBRID_VERSIONS, NAME as LEADERSHIP
 from .agents.tools import ResearchTools
-from .orchestration.watchlist import DailyWatchlist
-from .orchestration.shadow import ShadowMonitor
 from .config.credentials import load_paper_keys
 from .config.settings import DEFAULTS, MODES, ROOT, directory
 from .market_data import alpaca as feed
@@ -19,7 +17,6 @@ from .models.challenge import Challenge
 from .models.prompts import VERSION
 from .models.provider import configured_model
 from .orchestration.coordinator import Orchestrator
-from .orchestration.session import process_quotes, tick
 from .storage.journal import connect, initialize
 from .storage.reports import report
 
@@ -30,8 +27,11 @@ def now():
 
 def heartbeat(coordinator, state, watchlist):
     at = now()
-    data = dict(shadow_signals=True, screen_error=watchlist.error, screening=bool(watchlist.pending),
-                selection="daily-v1", research_tools=True, tool_monitoring=True, fundamentals=coordinator.tools.fmp, listed=len(watchlist.current["stocks"]) if watchlist.current else 0,
+    data = dict(rules_strategy=coordinator.watchlist.config.get("rules_strategy", "original"),
+                agents_strategy=coordinator.agents_strategy,
+                learning=coordinator.learning_state, deferred_reviews=coordinator.deferred_reviews,
+                shadow_signals=True, screen_error=watchlist.error, screening=bool(watchlist.pending),
+                selection="intraday-v1", research_tools=True, tool_monitoring=True, fundamentals=coordinator.tools.fmp, listed=len(watchlist.current["stocks"]) if watchlist.current else 0,
                 at=at.isoformat(), state=state, version=VERSION,
                 model=coordinator.decision.model.name, paid=bool(coordinator.challenge),
                 pending=list(coordinator.pending), failures=coordinator.failures,
@@ -41,11 +41,37 @@ def heartbeat(coordinator, state, watchlist):
     temp.replace(ROOT / "worker.json")
 
 
+def select_rules_strategy(db, choice):
+    return _select_strategy(db, "rules_strategy", choice, ("original", LEADERSHIP))
+
+
+def select_agents_strategy(db, choice):
+    return _select_strategy(db, "agents_strategy", choice, ("v8", *HYBRID_VERSIONS))
+
+
+def _select_strategy(db, key, choice, allowed):
+    """Each portfolio owns its policy. Omission on restart preserves the journal."""
+    config = json.loads(db.execute("SELECT config FROM trial").fetchone()[0])
+    current = config.get(key, allowed[0])
+    if choice is None or choice == current:
+        return current
+    if choice not in allowed:
+        raise ValueError(f"Unknown {key}")
+    with db:
+        if db.execute("SELECT 1 FROM days WHERE scans>0 LIMIT 1").fetchone():
+            raise SystemExit("Cannot change a strategy after the first scan.")
+        config[key] = choice
+        db.execute("UPDATE trial SET config=?", (json.dumps(config),))
+    return choice
+
+
 def run():
     parser = argparse.ArgumentParser(description="Live IEX quotes, local virtual cash only")
     parser.add_argument("command", choices=["check", "run", "report", "stop", "resume"])
     parser.add_argument("--days", type=int, choices=range(5, 11), default=5)
     parser.add_argument("--config", type=Path)
+    parser.add_argument("--rules-strategy", choices=("original", LEADERSHIP))
+    parser.add_argument("--agents-strategy", choices=("v8", *HYBRID_VERSIONS))
     args = parser.parse_args()
     db = connect()
     flag = ROOT / "STOP"
@@ -102,79 +128,35 @@ def run():
         if not other.execute("SELECT 1 FROM trial").fetchone():
             if db.execute("SELECT SUM(scans) FROM days").fetchone()[0]:
                 raise SystemExit("Archive the existing rules-only trial before comparing portfolios.")
-            initialize(other, dates, config)
+            initialize(other, dates, {k: v for k, v in config.items() if k != "rules_strategy"})
         databases[mode] = other
+    policy = select_rules_strategy(db, args.rules_strategy)
+    config["rules_strategy"] = policy
+    agents_policy = select_agents_strategy(databases["agents"], args.agents_strategy)
+    print("Portfolio A strategy:", policy)
+    print("Portfolio C strategy:", agents_policy)
     paid = os.getenv("TRADING_OPENAI_REVIEW") == "1"
     if paid and not os.getenv("OPENAI_API_KEY"):
         raise SystemExit("Optional review requires OPENAI_API_KEY")
-    watchlist = DailyWatchlist(ROOT, config)
     enable_fmp = os.getenv("TRADING_FMP") == "1"
     if enable_fmp and not os.getenv("FMP_API_KEY"):
         raise SystemExit("Set FMP_API_KEY or disable TRADING_FMP")
     tools = ResearchTools(fmp=enable_fmp)
     coordinator = Orchestrator(databases, configured_model(), Challenge() if paid else None, tools)
-    shadow = ShadowMonitor(databases)
+    coordinator.start_trial(ROOT, config, dates)
     print("Optional OpenAI veto:", "enabled" if paid else "disabled")
     print("Review model:", coordinator.decision.model.name)
     print("Local simulation. Scheduled sessions:", db.execute(
         "SELECT day FROM days ORDER BY day").fetchall(), flush=True)
     try:
         while True:
-            at = now()
-            states = [tick(conn, at) for conn in databases.values()]
-            opening = next((a for a, b in dates if -5400 <= (at-a).total_seconds() and at < b), None)
-            selected = ()
-            if opening:
-                previous_error = watchlist.error
-                selected = watchlist.update(at, opening)
-                if watchlist.error and watchlist.error != previous_error:
-                    for conn in databases.values():
-                        with conn:
-                            conn.execute("INSERT INTO errors VALUES(?,?)", (at.isoformat(), watchlist.error))
-                if selected:
-                    coordinator.research_cycle(at, selected)
-            held = {s for conn in databases.values()
-                    for s in json.loads(conn.execute("SELECT book FROM trial").fetchone()[0])["holdings"]}
-            requested = tuple(dict.fromkeys((*selected, *sorted(held))))
-            if "poll" in states and requested:
-                try:
-                    raw = feed.quotes(requested)
-                    if not isinstance(raw, dict):
-                        raise ValueError("Invalid response")
-                except (OSError, HTTPException, ValueError, KeyError, TypeError) as error:
-                    message = str(error) if type(error) is OSError else type(error).__name__
-                    print(now(), message, flush=True)
-                    for conn in databases.values():
-                        with conn:
-                            conn.execute("INSERT INTO errors VALUES(?,?)", (now().isoformat(), message))
-                else:
-                    fractionable = {r["symbol"] for r in watchlist.current["stocks"]
-                                    if r.get("fractionable") is True} if selected else set()
-                    process_quotes(coordinator, now(), raw, flag.exists(), selected=selected,
-                                   fractionable=fractionable)
-            try:
-                shadow.update()
-            except Exception as exc:
-                print("Shadow monitoring unavailable", type(exc).__name__, flush=True)
-            for mode, conn in databases.items():
-                report(conn, directory(mode))
-            if "poll" not in states:
-                coordinator.daily_reviews()
-            heartbeat(coordinator, "daily analysis" if coordinator.after_close else states[0], watchlist)
-            if opening and watchlist.pending and not held:
-                # Resume on completion to capture the opening minute, without blocking exits.
-                time.sleep(2)
-                continue
-            if all(state == "done" for state in states):
-                if coordinator.after_close or shadow.pending:
-                    time.sleep(2)
-                    continue
+            state, delay = coordinator.cycle(now, flag)
+            heartbeat(coordinator, state, coordinator.watchlist)
+            if delay is None:
                 print("Trial ended. Review the three daily reports.")
                 return
-            time.sleep(60 - time.time() % 60)
+            time.sleep(delay or 60 - time.time() % 60)
     finally:
-        shadow.close()
-        watchlist.close()
         coordinator.close()
         for conn in databases.values():
             conn.close()

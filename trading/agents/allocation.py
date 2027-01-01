@@ -7,7 +7,7 @@ class AllocationAgent:
     def rank(observations, symbols, reviews=None):
         def priority(s):
             return (reviews[s].priority if reviews else 0, reviews[s].score if reviews else 0,
-                    observations[s]["change_bps"], s)
+                    observations[s].get("net_strength_bps", observations[s]["change_bps"]), s)
         return sorted(symbols, key=priority, reverse=True)
 
     @staticmethod

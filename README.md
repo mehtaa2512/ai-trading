@@ -6,11 +6,58 @@ See the [code map](trading/README.md) for a file-by-file guide and the order in 
 
 See the [future plan](FUTURE_PLAN.md) for trial milestones, recovery policies and strategy experiments.
 
+**2027-01-01** · [Intraday Signal Postmortem and GitHub skills reviewed](TRADING_SKILLS.md) covers the 5, 15 and 30-minute diagnostics, replay checks and future candidates.
+
+**2027-01-01** · [Portfolio C learning agent](TRADING_SKILLS.md#2027-01-01--portfolio-c-learning-agent) records Qwen research proposals, checks later sessions and requires explicit review. Trading rules stay unchanged.
+
 ## Daily objective
 
 Maximize expected end-of-day simulated profit after spread and slippage while respecting every risk limit. A completed day with all positions closed passes at a net gain of at least 10% of session-opening equity ($20 on $200), rounded up to the nearest cent. Higher gains count in full. A completed flat or losing day fails. Running sessions remain provisional. Missed and incomplete sessions are unscored. The dashboard and daily.csv show the result per portfolio. The threshold cannot trigger trades or relax controls. A $50 position gaining 4% earns about $2 before costs. The trial has no evidence of sustainable 10% daily returns.
 
 Size fractional purchases down to six decimal places, subject to a $1 minimum entry. Round each fill value and marked holding to the nearest cent, half up. Exits sell the entire position, including fractions. These are local simulation assumptions. No account or order API is used.
+
+## Portfolio A · hourly leadership experiment
+
+Choose `--rules-strategy leadership-v1` with `.venv/bin/python -m trading.trial run --days 10` before the first scan. The journal remembers the choice on restart. New journals default to `original`. This option affects A only. B and C retain their existing candidate selection, so direct A/B differences also reflect strategy choice.
+
+The [Python strategy](trading/agents/leadership.py) uses 60 consecutive one-minute bid samples with acceptable spreads. Every half-hour it compares five-minute medians across the hour, favors steady gains across multiple intervals and penalizes choppy prices. The observed move must exceed three times estimated round-trip friction. The median recent move across the covered watchlist must be positive. Coverage requires at least five symbols and half the watchlist with 30 consecutive samples. A selected stock must still qualify on the next scan with at most 0.25% ask drift. A gap cancels the setup. The strategy permits one purchase per ticker per session, retains existing position and stop limits and uses the same trailing stop as C.
+
+After close, **Rules → Daily report → Python strategies** compares both policies on recorded quotes and repeats the exercise with doubled slippage. Each comparison starts from the configured capital. The actual journal carries its balance forward. Check coverage, average dollars invested and open positions before comparing gains. The dated exports are `python_comparison.csv` and `python_fills.csv`. The latter contains simulated comparison fills only. These screens cannot establish profitability.
+
+## Portfolio C · optional leadership and AI review
+
+For a separate paper trial, choose `--agents-strategy v9` before C's first scan. Pair with `--rules-strategy leadership-v1` for the Python comparison. The C journal remembers its own choice on restart. Existing journals without that option use `v8`. The dashboard and worker heartbeat report C's strategy separately from A's.
+
+- **Python nominates one stock** using A's 60-sample leadership ranking at half-hour checkpoints. C uses its own cash and holdings. An approved purchase excludes that ticker for the rest of the session, even after an exit or restart.
+- **Qwen can veto that stock** using the existing bounded research tools, headlines, hour gain, recent momentum, costs and breadth. The v8 five-minute entry filters become evidence for this review. A BUY requires a score of at least 60, positive priority and valid research. A veto leaves the slot unused.
+- **The next minute decides the fill.** The review must match the nomination timestamp and signal. Python checks leadership, market coverage, price drift and portfolio risk again. A gap, stale news, a late verdict or a failed check skips the opportunity. No substitute is selected.
+- **Python controls exits** with A's stop, target, trailing stop, loss limit, closing window and recovery rules. Qwen does not review holdings for discretionary sales in v9. After-close learning remains advisory.
+
+### Portfolio C v9.1 · price path and trading costs
+
+Use `--agents-strategy v9.1` for the separate experiment. It keeps v9's nomination, next-minute confirmation, score floor of 60 and Python exits. Qwen compares a new entry with holding cash. It gets bid returns over 5, 15, 30 and 60 minutes, the previous five minutes, the decline from a recent high and the bounce from the subsequent low. A 60-minute difference needs 61 consecutive bids. The first nomination may have only the smoothed hour gain.
+
+The review worker requests completed IEX bars for the nominee only. It reports recent relative volume (five minutes versus the previous ten), session VWAP and the bid's distance from it. Missing or stale bars can leave either metric unknown. A failed request skips the review. The risk path never waits for the request. Qwen also sees the estimated entry, required break-even bid after slippage and time to the closing window, which starts 15 minutes before the scheduled close. The break-even move and round-trip cost describe the same friction.
+
+In C's daily report, **Hour leaders · AI review and next scan** pairs each nomination with its verdict and the next minute's execution result, including nominations without a review. Download the CSV to audit each decision. Both leadership versions remain opt-in.
+
+The following descriptions of technical entries, model exits and deferred HOLD reviews apply to the default C v8 strategy.
+
+## One orchestrator and five responsibilities
+
+The paper-v8 [orchestrator](trading/orchestration/coordinator.py) owns the session clock, scheduling and shutdown across all three portfolios. The launcher starts one worker. Learning runs as an after-close task inside it. The dashboard reads the journals independently.
+
+| Responsibility | Work |
+|---|---|
+| Market intelligence | Select the watchlist, fetch one common quote snapshot, monitor holdings and refresh news. |
+| Strategy | Calculate breakout, momentum and crossover signals, measure breadth and costs for C, and rank candidates. |
+| AI decision | Run local Qwen reviews asynchronously for B and C. C can request bounded research. |
+| Risk and execution | Recheck every fill and protective exit in Python, even if a model request is pending or unavailable. |
+| Learning and evaluation | Export journals, track outcomes, run daily critiques and submit C's read-only learning job. |
+
+For C, when the same positions have only HOLD verdicts and there are no new candidates, the coordinator can defer a repeat review. At the normal two-minute check, changes to holdings, signals, watchlist direction or headlines, a 0.25% bid move, a 25 basis point change in momentum or a 10 basis point change in estimated costs end the deferral. It requests a fresh review after five minutes when news and model availability permit. Deferrals count individual scheduling checks, not guaranteed model calls saved. A pending review never extends an expired recommendation.
+
+**Daily report → Performance by entry signal combination** groups each trade once. The dated `strategies.csv` includes open counts and daily P&L. C labels a five-minute rise following a negative ten-minute move as a rebound for reporting only. That label cannot authorize a trade.
 
 ## Trading agents and three independent portfolios
 
@@ -18,9 +65,9 @@ Each portfolio starts with $200 virtual cash. At the default 25% allocation limi
 
 | Dashboard | Entry and exit policy | Storage under .local/trial |
 |---|---|---|
-| Rules | Rank qualifying signals by five-minute return. Deterministic exits. | Root directory |
+| Rules | Python only. Select the original momentum rules or the hourly leadership experiment before the first scan. | Root directory |
 | AI entry review | Require Qwen approval on technical evidence. Retain the rules ranking and exits. | review/ |
-| Multi-agent | Include company headlines, review held names, rank by priority, score and momentum, process SELL recommendations before allocating available cash. | agents/ |
+| Multi-agent | Include company headlines, review held names, rank by priority, score and cost-adjusted relative strength, process SELL recommendations before allocating available cash. | agents/ |
 
 The scanner filters quotes. The technical agent computes returns, rolling breakouts and crossovers. Research collects up to 50 recent articles across the universe from the last 24 hours, retaining up to two headlines per symbol. It starts 90 minutes before the open and refreshes about every five minutes. This is limited headline coverage. An empty list does not establish that no news exists. Entry signals start after the intraday price window warms up.
 
@@ -35,14 +82,16 @@ After the first purchase, open **Daily report → Shadow signals** to inspect [r
 The [selector](trading/agents/universe.py) screens active, tradable NYSE and Nasdaq listings from Alpaca. A symbol and name filter targets common shares, ordinary shares and depositary shares. This heuristic can miss listings or misclassify securities. There are no permanent watchlist slots.
 
 - **90 minutes before opening** the worker builds an indicative list and starts research. It refreshes the screen 10 minutes before opening. If recent premarket trades are unavailable it labels prior-close prices explicitly.
-- **At the open** a fresh IEX snapshot scan confirms up to 50 stocks for all portfolios. The confirmed list is locked for that session and restored after a restart. No preliminary price can trigger an entry. Fewer than 50 eligible stocks in the first five minutes triggers another attempt. Later the list may be shorter.
+- **At the open** a fresh IEX snapshot scan confirms up to 50 stocks for all portfolios. The worker restores the last active revision on restart. No preliminary price can trigger an entry. Fewer than 50 eligible stocks in the first five minutes triggers another attempt. Later the list may be shorter.
 - **Eligibility** requires a price of at least $5, at least $100,000 in prior IEX dollar volume, a move within 25% of the prior close, and room within the initial allocation for a whole share or an eligible fraction including slippage. The regular screen also checks quote age and spread. Individual portfolios recheck affordability against current equity.
-- **Ranking** favors turnover, absolute movement, volume pace, narrow spreads and a small bonus for appearing in the latest 50 market news items. Headlines can be absent or unrelated. The sample is limited to IEX snapshots. These are exploratory weights, not a forecast.
-- **Recovery** retries failed screens after a minute. Until confirmation, only carried positions are monitored for exits. The scanner preserves missing quotes as skipped observations. Quote coverage measures valid versus requested quotes. The separate scan count shows missed minutes.
+- **Intraday rotation** runs in the background about every 15 minutes. Each refresh can replace up to five of 50 names. The top 25 opening names and subsequent additions get time to reach their first hourly leadership confirmation while eligible. Removed positions still receive minute quotes and risk exits. A returning stock needs fresh consecutive samples after a gap.
+- **Ranking** starts with turnover, absolute movement, narrow spreads and mentions in the latest 50 market news items from the past 24 hours. Mentions can be unrelated. Up to 125 names receive a deeper IEX screen, including current members, high scorers, recent volume spikes and news candidates. A completed minute compared with prior daily volume divided by 390 helps choose which stocks to inspect.
+- **Completed bars** start contributing after 15 minutes. Recent relative volume compares average volume over five minutes with the prior ten. A ratio of 1.5 or higher adds weight. A live ask above volume-weighted session VWAP, a new closing high over 15 bars or a five-minute recovery of at least 0.4% after a decline can also raise rank. A news mention adds weight to either emerging move. Session VWAP requires at least 80% coverage and a recent bar. Missing evidence stays unknown. These experimental ranks never authorize a purchase.
+- **Recovery** keeps the previous selection and retries after a minute on errors, expired results or fewer than 45 eligible incumbents on a full list. Until confirmation, only carried positions are monitored for exits. The scanner preserves missing quotes as skipped observations. Quote coverage measures valid versus requested quotes. The separate scan count shows missed minutes.
 
-In **Daily report**, expand **Daily watchlist** to inspect ranks, prices and market breadth or download CSV. Snapshots of the preliminary and confirmed lists are stored in `.local/trial/watchlists/`. The clock uses New York time.
+In **Daily report**, expand **Daily watchlist** to inspect rotation, data coverage, reasons and current ranks or download CSV. The dated `watchlist_rotation.csv` records each activation. Python comparisons use the active membership and fractional flags at each scan. Missing quotes for hypothetical holdings after removal can make a comparison incomplete. Snapshots of the preliminary and confirmed lists are stored in `.local/trial/watchlists/`. The clock uses New York time.
 
-## Qwen research tools in paper-v6
+## Qwen research tools in paper-v8
 
 Portfolio C asks Qwen to select one to four research requests from a menu built for that shortlist. The local adapter uses a JSON schema to limit the choices. Python checks the result and dispatches each unique request once. The planner sees ticker names, held flags, technical signals, price changes and whether headlines exist. It never sees the headlines themselves. Python validates the entire request, fetches bounded results and passes them as untrusted evidence into the final structured review. That review cannot call tools again. The initial daily selection stays deterministic and A and B keep their baseline workflows.
 
@@ -60,11 +109,17 @@ Each batch permits up to four calls. Ticker arguments must match the current sho
 
 Financial Modeling Prep is disabled by default. It requires separate access to [income statements](https://site.financialmodelingprep.com/developer/docs/stable/income-statement) and the [earnings calendar](https://site.financialmodelingprep.com/developer/docs/stable/earnings-calendar). If authorized, set TRADING_FMP=1 and FMP_API_KEY in the local .env and restart the worker. Confirm plan limits first. Only the statement ticker or calendar date range is sent to FMP with its own API key. Both endpoints responded in the December 31, 2026 readiness check.
 
-## Guardrails in paper-v6
+## Guardrails in paper-v8
 
-The [versioned prompts](trading/models/prompts.py) treat headlines as untrusted. Portfolio A uses rules. B requests a technical review. C combines news interpretation, assessment and relative priority in a single structured review following the tool request. The response schema requires one verdict per ticker and limits actions to those valid for its holding state. Sentiment and the headline index are a single choice. Unknown always uses index zero. Other choices require an existing headline for that ticker. Python independently validates the decoded reviews, research notes, scores and priorities. A reference verifies that an item exists, not that the interpretation is accurate. Negative or mixed sentiment and zero priority veto C entries. Rank surviving C entries by priority, score and momentum. Python screens spreads and affordability before a review and checks every limit again before each fill. AI cannot size positions or bypass exits.
+The [versioned prompts](trading/models/prompts.py) treat headlines as untrusted. Portfolio A uses rules. B requests a technical review. C combines news interpretation, assessment and relative priority in a single structured review following the tool request. The response schema requires one verdict per ticker and limits actions to those valid for its holding state. Sentiment and the headline index are a single choice. Unknown always uses index zero. Other choices require an existing headline for that ticker. Python independently validates the decoded reviews, research notes, scores and priorities. A reference verifies that an item exists, not that the interpretation is accurate. Negative or mixed sentiment and zero priority veto C entries. Rank surviving C entries by priority, score and cost-adjusted relative strength. Python screens spreads and affordability before a review and checks every limit again before each fill. AI cannot size positions or bypass exits.
 
 C compares the last five minutes with the prior ten minutes, counts rising one-minute steps, and compares the five-minute move with the watchlist median when at least five symbols have enough history. The estimate of round-trip cost includes the current bid-ask spread and adverse slippage on both sides. Absent news is an uncertainty. The model can approve a strong price signal without a news catalyst. Failed research requests still block affected entries.
+
+Portfolio C rechecks five-minute watchlist breadth at selection and fill. At least five stocks and half of requested quotes need six consecutive samples. With a negative median and at most 35% rising, C holds cash for new entries. Otherwise the five-minute move must cover twice estimated round-trip costs and beat the median after costs. When the median is positive with at least 65% rising, C relaxes only the median test. These are experimental thresholds. Watchlist breadth is a proxy for market direction.
+
+C arms a trailing stop when the estimated sale price reaches 0.50% above entry and sells on a 0.25% decline from the observed peak. A stale quote cannot trigger a fill. Sampled prices can gap through the threshold. Existing mandatory exits take precedence.
+
+After close, each portfolio exports rejected signals to its dated `rejections.csv`. The return compares an estimated buy at the ask with a sale at the bid 15 clock minutes later, including simulated slippage. Missing quotes stay unscored. These rows overlap and include blocked or unaffordable entries. Never sum them as portfolio returns.
 
 Under **Research tool usage**, compare rejected batches with valid ticker decisions, BUY recommendations scoring at least 60 and purchases linked to those reviews. Export the decisions CSV for the score, priority, rationale and purchase link. A BUY can lose its matching signal before execution.
 

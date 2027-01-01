@@ -50,6 +50,7 @@ class AgentTests(unittest.TestCase):
         at = OPEN+i*MIN
         raw = {"AAPL": quote(at, 50 if i < 15 else 50.5),
                "MSFT": quote(at, 50 if i < 15 else 50.3)}
+        raw.update({s: quote(at) for s in ("IBM", "AMD", "INTC")})
         process_quotes(self.co, at, raw)
         self.flush(at)
 

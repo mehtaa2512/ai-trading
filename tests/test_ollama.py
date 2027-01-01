@@ -34,7 +34,8 @@ class OllamaIntegration(unittest.TestCase):
                 for i in range(16):
                     at = OPEN+i*MIN
                     raw = {s: quote(at, 10 if i < 15 else 10.1) for s in ["AAPL","MSFT"]}
-                    process_quotes(co, at, raw)
+                    peers = {s: quote(at) for s in ("IBM", "AMD", "INTC")}
+                    process_quotes(co, at, {**raw, **peers})
                 for key in ["review", "agents"]:
                     co.pending[key][0].result(timeout=125)
                 co.collect(at+MIN)

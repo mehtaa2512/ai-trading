@@ -1,12 +1,18 @@
-"""Schedule background research and model reviews."""
+"""Coordinate market data, strategy, AI, risk and execution, and after-close evaluation."""
 import json
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict
 from datetime import datetime, timedelta
 
 from trading.market_data.alpaca import NY
+from trading.learn import learn_closed
+from trading.orchestration import market
+from trading.orchestration.session import process_quotes, tick
+from trading.orchestration.shadow import ShadowMonitor
+from trading.orchestration.watchlist import DailyWatchlist
+from trading.storage.reports import report
 
-from trading.agents import performance
+from trading.agents import leader_context, performance
 from trading.agents.tools import definitions
 from trading.portfolio.book import equity
 from trading.models.prompts import VERSION
@@ -34,9 +40,92 @@ class Orchestrator:
         self.news = None
         self.symbols = ()
 
+        self.agents_strategy = "v8"
+        self.watchlist = self.shadow = None
+        self.learning_state = "idle"
+        self.learning_day = self.learning_job = None
+        self.learning_attempts = self.deferred_reviews = 0
+
+    def start_trial(self, root, config, dates):
+        self.root, self.dates = root, dates
+        if "agents" in self.db:
+            row = self.db["agents"].execute("SELECT config FROM trial").fetchone()
+            self.agents_strategy = json.loads(row[0]).get("agents_strategy", "v8")
+        self.watchlist = DailyWatchlist(root, config)
+        self.shadow = ShadowMonitor(self.db)
+
+    def cycle(self, clock, stop_flag):
+        """Return heartbeat state and sleep time (0 aligns to next minute, None finishes)."""
+        at = clock()
+        states = [tick(db, at) for db in self.db.values()]
+        opening = next((a for a, b in self.dates if a - timedelta(minutes=90) <= at < b), None)
+        selected = market.selection(self.watchlist, self.db, at, opening) if opening else ()
+        if selected:
+            self.research_cycle(at, selected)
+        held = market.carried(self.db)
+        requested = tuple(dict.fromkeys((*selected, *sorted(held))))
+        if "poll" in states and requested:
+            raw = market.snapshot(self.db, requested, clock)
+            if raw is not None:
+                fractional = {r["symbol"] for r in self.watchlist.current["stocks"]
+                              if r.get("fractionable") is True} if selected else set()
+                # Run strategy and mandatory exits on each snapshot before queuing new reviews.
+                process_quotes(self, clock(), raw, stop_flag.exists(), selected=selected,
+                               fractionable=fractional)
+        try:
+            self.shadow.update()
+        except Exception as exc:
+            print("Shadow monitoring unavailable", type(exc).__name__, flush=True)
+        for mode, db in self.db.items():
+            report(db, self.root if mode == "rules" else self.root / mode,
+                   compare_python=mode == "rules" and "poll" not in states)
+        if "poll" not in states:
+            self.daily_reviews()
+            self.schedule_learning()
+        busy = bool(self.after_close or self.learning_job)
+        state = "daily analysis" if busy else states[0]
+        if all(s == "done" for s in states):
+            return state, 2 if busy or self.shadow.pending else None
+        return state, 2 if opening and self.watchlist.pending and not selected and not held else 0
+
+    def schedule_learning(self):
+        """Schedule one idempotent read-only job per close, including restart catch-up."""
+        if "agents" not in self.db:
+            return
+        if self.learning_job:
+            if not self.learning_job.done():
+                return
+            try:
+                self.learning_state = self.learning_job.result()
+            except Exception as exc:
+                print("Learning unavailable", type(exc).__name__, flush=True)
+                self.learning_state = "retry"
+            self.learning_job = None
+        day = self.db["agents"].execute("""SELECT max(day) FROM days
+                WHERE status IN ('finished','incomplete') AND scans>0""").fetchone()[0]
+        if not day:
+            return
+        if day != self.learning_day:
+            self.learning_day, self.learning_attempts = day, 0
+        elif self.learning_state != "retry":
+            return
+        if self.learning_attempts >= 3:
+            self.learning_state = "failed"
+            return
+        self.learning_attempts += 1
+        self.learning_state = "running"
+        self.learning_job = self.pool.submit(learn_closed, self.root / "agents", self.decision.model)
+
     def close(self):
+        if self.watchlist:
+            self.watchlist.close()
+            self.shadow.close()
         self.news_pool.shutdown(wait=False, cancel_futures=True)
         self.pool.shutdown(wait=False, cancel_futures=True)
+
+    def model_label(self, mode):
+        version = f"paper-{self.agents_strategy}" if mode == "agents" else VERSION
+        return f"{self.decision.model.name} · {version}"
 
     def collect(self, now):
         for key, (future, at, evidence) in list(self.pending.items()):
@@ -45,7 +134,7 @@ class Orchestrator:
             del self.pending[key]
             research = key == "research"
             db = self.db["agents" if research else key]
-            model = "Alpaca" if research else f"{self.decision.model.name} · {VERSION}"
+            model = "Alpaca" if research else self.model_label(key)
             trace = self.traces.pop(key, [])
             if trace:
                 log(db, at, "tools", model, {"symbols": list(evidence)}, trace)
@@ -85,7 +174,7 @@ class Orchestrator:
                 (now - self.last[key]).total_seconds() >= seconds)
 
     def research_cycle(self, now, symbols):
-        if symbols != self.symbols:
+        if set(symbols) != set(self.symbols):
             self.symbols = symbols
             self.news = None
             self.reviews.clear()
@@ -110,6 +199,8 @@ class Orchestrator:
         return review
 
     def evaluate(self, mode, evidence, at, portfolio, trace):
+        if mode == "agents" and any("leader_context" in row for row in evidence.values()):
+            leader_context.add_bars(evidence, at)
         if mode == "agents" and self.tools:
             calls = self.decision.model.plan(evidence, definitions(evidence, self.tools.fmp))
             trace.extend(self.tools.execute(calls, evidence, at, portfolio))
@@ -132,7 +223,7 @@ class Orchestrator:
             except Exception as exc:
                 result, error = {}, type(exc).__name__
             log(self.db[mode], datetime.now(NY), "daily",
-                f"{self.decision.model.name} · {VERSION}", facts, result, error)
+                self.model_label(mode), facts, result, error)
         for mode, db in self.db.items():
             days = db.execute("""SELECT day FROM days WHERE status IN ('finished','incomplete')
                 AND scans > 0 AND NOT EXISTS (SELECT 1 FROM assessments
@@ -144,6 +235,24 @@ class Orchestrator:
                     future = self.pool.submit(performance.evaluate, self.decision.model, facts)
                     self.after_close[key] = (future, facts)
 
+    def unchanged_holdings(self, now, evidence):
+        """Defer only quiet HOLD-only batches. Never defer entry candidates or a SELL."""
+        previous = self.active_review("agents", now)
+        if (not previous or (now - previous.at).total_seconds() >= 300
+                or previous.evidence.keys() != evidence.keys()):
+            return False
+        for symbol, row in evidence.items():
+            old = previous.evidence[symbol]
+            verdict = previous.verdicts.get(symbol)
+            if (not row["held"] or not verdict or verdict.action != "HOLD"
+                    or any(row.get(k) != old.get(k) for k in
+                           ("held", "entry", "signals", "watchlist", "headlines"))
+                    or abs(row["bid"] - old["bid"]) * 10000 >= old["bid"] * 25
+                    or abs(row.get("cost_bps", 0) - old.get("cost_bps", 0)) >= 10
+                    or abs(row["change_bps"] - old["change_bps"]) >= 25):
+                return False
+        return True
+
     def schedule(self, mode, now, shortlist):
         if mode == "rules" or not shortlist or not self.due(mode, now, 120):
             return
@@ -151,6 +260,9 @@ class Orchestrator:
             if not self.news or (now - self.news[0]).total_seconds() > 360:
                 return
             evidence = {s: dict(o, headlines=self.news[1].get(s, [])) for s,o in shortlist.items()}
+            if self.unchanged_holdings(now, evidence):
+                self.deferred_reviews += 1
+                return
         else:
             evidence = {s: o for s,o in shortlist.items() if not o["held"]}
         if evidence:

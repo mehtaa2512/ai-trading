@@ -5,6 +5,9 @@ from trading.portfolio.book import equity
 from trading.portfolio.quantity import amount, quantity
 
 
+EXIT_WINDOW_SECONDS = 15 * 60
+
+
 def size(book, config, entry, stop, value, fractional=False):
     risk = entry - stop + ceil(stop * config["slip"] / 10000)
     budget = min(book["cash"], value * config["allocation"] // 10000)
@@ -30,6 +33,14 @@ class RiskAgent:
                 ("overnight recovery" if position["date"] != str(now.date()) else
                  "stop" if bid <= position["stop"] else
                  "target" if bid >= position["target"] else ""))
+
+    def trailing_exit(self, position, bid):
+        """Arm at +50 bps net of simulated sell slippage, trail peak by 25 bps."""
+        sell = bid - ceil(bid * self.config["slip"] / 10000)
+        high = position["peak_sell"] = max(position.get("peak_sell", position["entry"]), sell)
+        if high * 10000 >= position["entry"] * 10050 and sell * 10000 <= high * 9975:
+            return "trailing stop"
+        return ""
 
     def authorize(self, s, bid, ask, *, preview=False):
         book, c = self.book, self.config

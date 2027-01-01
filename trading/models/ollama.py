@@ -38,8 +38,13 @@ class Ollama:
 
     def review(self, evidence, *, trace=None):
         if any("headlines" in o for o in evidence.values()):
+            prompt = prompts.DECISION + prompts.RESEARCH + prompts.TOOL_CONTEXT
+            if any("leader_context" in row for row in evidence.values()):
+                prompt = prompts.LEADER_CONTEXT
+            elif any("hour_gain_bps" in row for row in evidence.values()):
+                prompt += prompts.LEADERSHIP
             return structured.research_review(
-                self.generate, prompts.DECISION + prompts.RESEARCH + prompts.TOOL_CONTEXT,
+                self.generate, prompt,
                 evidence, trace, SCHEMA["properties"]["reviews"]["items"])
         return self.generate(prompts.DECISION, SCHEMA, evidence, 2400)
 
@@ -75,3 +80,6 @@ class Ollama:
             return data["message"]
         finally:
             conn.close()
+
+    def propose_experiment(self, prompt, schema, evidence):
+        return self.generate(prompt, schema, evidence, 400)

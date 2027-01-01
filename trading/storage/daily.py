@@ -65,6 +65,18 @@ def trade_row(symbol, p, contribution, exit_at=None, fill=None, pnl=None, reason
             "Entry reason": p["reason"], "Exit reason": reason}
 
 
+def strategy_results(trades):
+    """Count each trade once, including entries with several concurrent triggers."""
+    groups = defaultdict(list)
+    for trade in trades:
+        groups[trade["Strategy"]].append(trade)
+    return [{"Entry signals": name, "Closed": sum(t["Realized ($)"] is not None for t in items),
+             "Wins": sum((t["Realized ($)"] or 0) > 0 for t in items),
+             "Open": sum(t["Realized ($)"] is None for t in items),
+             "Day P&L ($)": sum(round(t["Day P&L ($)"] * 100) for t in items) / 100}
+            for name, items in sorted(groups.items())]
+
+
 def csv_text(rows):
     """Quote formula-like model text when opening CSV files in spreadsheets."""
     buf = StringIO()

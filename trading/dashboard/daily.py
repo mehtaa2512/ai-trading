@@ -1,4 +1,5 @@
 """Select a trading date and inspect simulated profit by stock and trade."""
+import csv
 import json
 import sqlite3
 from contextlib import closing
@@ -9,9 +10,11 @@ from trading.portfolio.objective import TARGET_PERCENT, daily_result
 import streamlit as st
 
 from trading.dashboard.tool_usage import show_tools
+from trading.storage.postmortem import HORIZONS, signal_outcomes, summary as signal_summary
 from trading.storage.shadow import comparison
-from trading.storage.watchlists import load
-from trading.storage.daily import csv_text, daily_details
+from trading.storage.watchlists import load, rotation
+from trading.storage.leader_reviews import leader_reviews
+from trading.storage.daily import csv_text, daily_details, strategy_results
 
 
 def show_day(db, mode, label):
@@ -31,8 +34,11 @@ def show_day(db, mode, label):
         with st.expander(f"Daily watchlist · {screen['stage']} · {len(screen['stocks'])} stocks"):
             st.caption(f"{screen['as_of'][:19]} ET · {screen['screened']:,} snapshots · "
                        f"{screen['eligible']} eligible · {movers} in liquid sample before price cap")
-            st.caption("Rank reflects liquidity, absolute price movement, volume pace, news mentions and spread. "
-                       "Selection alone never triggers a purchase.")
+            if screen.get("activated_at"):
+                st.caption("Rotation and coverage · Counts show stocks with usable data among those "
+                           "requested. Blank signals mean unknown. News mentions can be unrelated.")
+                st.dataframe(list(rotation(screen)), hide_index=True)
+            st.caption("Selection alone never triggers a purchase.")
             st.dataframe(screen["stocks"], hide_index=True)
             st.download_button("Download watchlist CSV", csv_text(screen["stocks"]),
                                file_name=f"{day}-{screen['stage']}.csv", mime="text/csv",
@@ -41,6 +47,14 @@ def show_day(db, mode, label):
         st.caption("Daily stock selection starts 90 minutes before the open.")
 
     if mode == "agents":
+        if nominations := leader_reviews(db, day):
+            with st.expander("Hour leaders · AI review and next scan"):
+                st.caption("WAIT in the next scan means the Python signal did not confirm. "
+                           "REJECT records a blocked entry. Blank metrics are unknown.")
+                st.dataframe(nominations, hide_index=True)
+                st.download_button("Download leader reviews", csv_text(nominations),
+                                   file_name=f"{day}-leader-reviews.csv", mime="text/csv",
+                                   on_click="ignore")
         show_tools(db, day)
 
     budget = settings.ROOT.parent / "review-budget.sqlite"
@@ -94,12 +108,25 @@ def show_day(db, mode, label):
             ["Closed gains", "Closed losses", "Unrealized change", "Day P&L"],
             [gains, losses, net-gains-losses, net]):
         col.metric(title, f"{'-' if cents < 0 else ''}${abs(cents)/100:,.2f}")
+    if r["status"] in ("finished", "incomplete"):
+        show_postmortem(db, day, mode)
+    comparison_file = settings.ROOT / day / "python_comparison.csv"
+    if mode == "rules" and comparison_file.exists():
+        with st.expander("Python strategies · same quotes"):
+            st.caption("Each run starts with the configured initial cash. Both use the same archived "
+                       "watchlist and quotes. Higher slippage can change which trades qualify. "
+                       "Average invested USD is the mean position value across recorded scans.")
+            with comparison_file.open() as file:
+                st.dataframe(list(csv.DictReader(file)), hide_index=True)
+            st.download_button("Download strategy comparison", comparison_file.read_bytes(),
+                               file_name=f"{day}-python.csv", mime="text/csv", on_click="ignore")
     if not stocks:
         st.info("No trades or open positions for this session.")
         return
     st.caption("Day P&L includes the change in open profits or losses since the previous session.")
     for name, title, rows in [("stocks", "Profit and loss by stock", stocks),
-                              ("trades", "Individual trades · New York time", trades)]:
+                              ("trades", "Individual trades · New York time", trades),
+                              ("strategies", "Performance by entry signal combination", strategy_results(trades))]:
         st.markdown(f"**{title}**")
         money = {key: st.column_config.NumberColumn(format="%.2f")
                  for key in rows[0] if "($)" in key}
@@ -123,3 +150,23 @@ def show_day(db, mode, label):
             st.dataframe(entries, hide_index=True)
             st.download_button("Download shadow signals CSV", csv_text(entries),
                                file_name=f"{mode}-{day}-shadow.csv", mime="text/csv", on_click="ignore")
+
+
+def show_postmortem(db, day, mode):
+    with st.expander("Signal postmortem · purchases and rejections"):
+        if not st.checkbox("Analyze recorded signals", key=f"signals-{mode}-{day}"):
+            return
+        rows = signal_outcomes(db, day)
+        if not rows:
+            st.info("No purchases or rejected signals recorded.")
+            return
+        horizon = st.radio("Minutes after signal", HORIZONS, index=1, horizontal=True)
+        selected = [r for r in rows if r["Minutes"] == horizon]
+        st.caption("Fixed-time returns use the simulated sale bid after slippage, even after an earlier "
+                   "exit. Signals overlap and include blocked purchases. A missed rise may have been "
+                   "untradable. Only realized USD reflects a closed paper trade.")
+        st.dataframe(signal_summary(selected), hide_index=True)
+        group = st.selectbox("Decision group", sorted({r["Group"] for r in selected}))
+        st.dataframe([r for r in selected if r["Group"] == group], hide_index=True)
+        st.download_button("Download all signal horizons", csv_text(rows),
+                           file_name=f"{mode}-{day}-postmortem.csv", mime="text/csv", on_click="ignore")

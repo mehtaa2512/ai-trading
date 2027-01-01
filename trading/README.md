@@ -1,25 +1,34 @@
 # Trading code map
 
-Start with [trial.py](trial.py) to follow the worker from startup through the market polling loop. To trace a single trade, open [orchestration/pipeline.py](orchestration/pipeline.py).
+Start with [trial.py](trial.py) for startup and [Orchestrator.cycle](orchestration/coordinator.py) for all five responsibilities. To trace a single trade, open [orchestration/pipeline.py](orchestration/pipeline.py).
+
+**2027-01-01** · [Intraday Signal Postmortem and GitHub skills reviewed](../TRADING_SKILLS.md) covers the 5, 15 and 30-minute diagnostics, replay checks and future candidates.
+
+**2027-01-01** · [Portfolio C learning agent](../TRADING_SKILLS.md#2027-01-01--portfolio-c-learning-agent) records Qwen research proposals, checks later sessions and requires explicit review. Trading rules stay unchanged.
 
 ## How a minute of trading works
 
-1. The worker fetches quotes once. [session.py](orchestration/session.py) passes that snapshot to each portfolio and saves the decisions in a transaction.
+1. The orchestrator uses [market.py](orchestration/market.py) to fetch quotes once. [session.py](orchestration/session.py) passes that snapshot to each portfolio and saves the decisions in a transaction.
 2. [pipeline.py](orchestration/pipeline.py) checks prices, calculates signals and processes exits before new purchases. The risk agent can block any purchase.
 3. [coordinator.py](orchestration/coordinator.py) runs research and model reviews in the background. Later scans can use completed reviews while they remain valid.
-4. The worker exports daily results. The dashboard reads the database independently.
+4. The orchestrator exports results by stock, trade and signal combination. After close it schedules daily reviews and [learning](learn.py) on the background pool. The dashboard reads the database independently.
 
 ## Trading agents and after-close evaluation
 
 | File | Responsibility |
 |---|---|
 | [agents/universe.py](agents/universe.py) | Screen active listings and rank the daily candidates. |
-| [orchestration/watchlist.py](orchestration/watchlist.py) | Schedule background discovery, retries and session confirmation. |
-| [storage/watchlists.py](storage/watchlists.py) | Save and reload a shared dated selection. |
+| [orchestration/watchlist.py](orchestration/watchlist.py) | Schedule background discovery, confirmation and limited rotation while protecting warm-up windows. |
+| [storage/watchlists.py](storage/watchlists.py) | Archive shared intraday revisions with activation times, fractional eligibility and coverage. |
 | [agents/scanner.py](agents/scanner.py) | Validate quotes, skip duplicate minutes and update position prices. |
 | [agents/tools.py](agents/tools.py) | Declare, constrain and execute read-only tools for portfolio C. |
 | [agents/research.py](agents/research.py) | Select recent company headlines. |
+| [agents/leadership.py](agents/leadership.py) | Rank A and C v9 leaders, expose one pending pick for C's review and revalidate on the next minute. |
+| [storage/strategy_comparison.py](storage/strategy_comparison.py) | Replay both Python policies after close at two slippage settings. |
 | [agents/technical.py](agents/technical.py) | Compute breakout, momentum and moving average signals. |
+| [agents/direction.py](agents/direction.py) | Check watchlist breadth, relative strength and estimated costs for C. |
+| [agents/leader_context.py](agents/leader_context.py) | Build v9.1 bid trends and break-even costs, then add completed bar evidence on the background review thread. |
+| [storage/leader_reviews.py](storage/leader_reviews.py) | Match each nomination to its journaled review and the next clock minute for C's daily report. |
 | [agents/decision.py](agents/decision.py) | Validate model output and check whether it still matches the market and position. |
 | [agents/allocation.py](agents/allocation.py) | Rank entry candidates and shortlist symbols for review. |
 | [agents/risk.py](agents/risk.py) | Size positions, enforce limits and trigger mandatory exits. |
@@ -31,6 +40,7 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 
 | File | Responsibility |
 |---|---|
+| [storage/rejections.py](storage/rejections.py) | Measure rejected signals after 15 minutes using the daily journal. |
 | [config/settings.py](config/settings.py) | Set starting capital, risk limits, portfolio modes and local data paths. |
 | [config/credentials.py](config/credentials.py) | Load paper credentials from the environment or the project root’s private `.env`. |
 | [market_data/fundamentals.py](market_data/fundamentals.py) | Optional quarterly income statements and upcoming earnings through FMP. |
@@ -64,6 +74,6 @@ Open **Daily report → Shadow signals** after the first purchase. The worker gr
 - **Above VWAP** requires the entry quote midpoint to exceed the session average of minute VWAPs weighted by their share volumes.
 - **Market** requires both SPY and QQQ to close the latest available completed minute above their respective first regular-session opens.
 
-The entry minute is excluded. Each window requires data within the first five and last three minutes. IEX reflects one venue and bars can be sparse or revised. This is a retrospective check of purchased stocks only. No signal changes trades, ranking, model prompts or risk limits. The worker requests one Alpaca calendar, one shared benchmark batch and one history per distinct stock per purchase minute, plus any pagination. It adds no FMP or model calls.
+The entry minute is excluded. Each window requires data within the first five and last three minutes. IEX reflects one venue and bars can be sparse or revised. This is a retrospective check of purchased stocks only. These retrospective signals do not affect decisions. The separate intraday screen uses current session VWAP and a five-versus-ten-minute relative volume measure for ranking. The worker requests one Alpaca calendar, one shared benchmark batch and one history per distinct stock per purchase minute, plus any pagination. It adds no FMP or model calls.
 
 **All three** requires complete inputs. Pending and unknown signals leave trades unchanged. P&L change is the negative of the realized P&L on skipped trades grouped by purchase date, including subsequent exits. Open trades are excluded. This comparison holds all other trades fixed and cannot predict returns from reallocating capital. Download the entry CSV for individual decisions.

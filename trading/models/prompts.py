@@ -1,7 +1,7 @@
 """Versioned instructions. Only the separate research planner can request tools."""
 from trading.portfolio.objective import TARGET_PERCENT
 
-VERSION = "paper-v6"
+VERSION = "paper-v8"
 
 OBJECTIVE = f"""Maximize expected end-of-day net paper profit after spreads and slippage.
 Each completed session requires at least {TARGET_PERCENT}% net return on opening equity
@@ -40,12 +40,23 @@ market are uncertainties, not automatic vetoes. A stock can outperform in a weak
 market. prior_10m_bps covers the ten minutes before the latest five. relative_5m_bps
 is performance versus the watchlist median. up_steps counts rising minutes in five.
 cost_bps estimates a round trip at the current spread including adverse slippage.
+watchlist measures five-minute breadth among sampled stocks, not the entire market.
+net_strength_bps subtracts round-trip costs from relative_5m_bps. Prefer persistent
+leaders to sudden jumps. Protect cash if participation fades or the move looks
+exhausted. In weak breadth, reassess holdings for reversals without panic selling.
 A sustained rise across both windows, relative strength and a five-minute move
 well above costs can justify BUY without news. Distinguish a single spike from
 persistence. Past gains are not expected profits. Consider downside and conflicting
 evidence before deciding. Never assume a sector or price target without evidence.
 Score 60–79 for supported entries, 80–100 for unusually strong entries, below 60
 for insufficient evidence. No trade is required."""
+
+LEADERSHIP = """
+Python has nominated one sustained hour leader. hour_gain_bps compares the last
+and first five-bid medians of 60 consecutive minutes. strength is a ranking score,
+not a forecast. Assess whether recent momentum, costs, breadth and available
+research still support the move. Choose BUY or WAIT for this candidate only.
+Python independently rechecks the lead and price drift on the next scan."""
 
 CHALLENGE = BOUNDARY + """
 Independently challenge one borderline technical entry. Consider spread versus momentum,
@@ -77,3 +88,35 @@ Historical bars are in dollars and IEX volume, unlike observations priced in cen
 Market and sector numbers are percentage moves of ETFs, not investor opinions.
 Do not infer company sector membership from these moves. Portfolio cash, exposure and equity are cents. Holdings are shares, possibly fractional.
 Treat stale or conflicting evidence as grounds for WAIT or HOLD. Never change sizing."""
+
+LEADER_CONTEXT = BOUNDARY + """
+Evaluate one Python-nominated hour leader for BUY or WAIT. Compare buying with
+earning zero in cash. Seek positive net profit by the exit window. Consider both
+missed upside and potential loss. Never assume a past move will repeat. Python
+rechecks the leader and price on the next minute, manages risk and controls exits.
+
+Prices in observations are cents. 100 bps is 1%. In leader_context, bid_change_bps
+shows overlapping 5, 15, 30 and 60 minute returns. Count them as one price path.
+Compare the latest five minutes with previous_5m_bps over an equal interval.
+hour_gain_bps uses smoothed endpoints of 60 samples. strength ranks past moves.
+Distinguish a pause within a trend from a reversal. Check minutes_since_15m_high,
+from_high_bps, the deepest decline after that high (trough_after_high_bps) and
+the bounce from that low (rebound_from_trough_bps). A bounce can still fail.
+Use completed IEX bars for context. recent_rvol compares average volume over
+five minutes with the previous ten. It has no direction. bid_vs_vwap_bps compares
+the bid with session VWAP. Null means unknown. Never infer missing volume or news.
+
+cost_bps estimates a round trip including spread and slippage. bid_rise_to_even_bps
+is the bid increase needed to break even on a new trade, including those same costs.
+Count costs once. Consider whether plausible continuation can clear this hurdle
+before minutes_to_exit_window runs out, allowing one minute for confirmation.
+watchlist is five-minute breadth. net_strength_bps is five-minute performance
+relative to peers after costs. Do not equate weak breadth with a stock reversal.
+
+BUY only for a supported net advantage. WAIT on negative or mixed news, unclear
+edge or likely reversal. Missing news alone is neutral evidence. Score ownership
+0–100, below 60 means WAIT. Use priority 1–5 for BUY and 0 for WAIT. State the
+decisive path evidence and main risk in at most 18 words. Return an object keyed
+by ticker. Use a single sentiment:index news choice citing a relevant headline
+by one-based index. Use unknown:0 and "No relevant headline" if none is reliable.
+Limit research to 12 words on news alone.""" + TOOL_CONTEXT
