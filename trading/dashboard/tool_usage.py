@@ -12,6 +12,20 @@ def show_tools(db, day):
     calls = report["calls"]
     st.caption(f"{report['reviews']} completed review attempts · {report['failed']} failed · "
                f"{len(calls)} tool calls · {report['fmp']} FMP fetch attempts")
+    if report["failed"]:
+        causes = ", ".join(f"{name} × {count}" for name, count in report["errors"].items())
+        st.warning(f"Failed review batches ({report['failed']/report['reviews']:.1%}) · {causes}")
+    decisions = report["decisions"]
+    if decisions:
+        waits = sum(d["action"] == "WAIT" for d in decisions)
+        eligible = sum(d["eligible"] for d in decisions)
+        fills = sum(d["bought"] for d in decisions)
+        st.caption(f"{len(decisions)} ticker decisions · {waits} WAIT · "
+                   f"{eligible} BUY at 60+ · {fills} linked purchases. "
+                   "An approval still requires fresh evidence and available risk budget.")
+        st.download_button("Download ticker decisions CSV", csv_text(decisions),
+                           file_name=f"reviews-{'trial' if all_days else day}.csv",
+                           mime="text/csv", on_click="ignore")
     if not calls:
         st.caption("No tool calls recorded for this period.")
         return

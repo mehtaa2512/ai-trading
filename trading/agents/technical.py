@@ -1,4 +1,6 @@
 """Calculate rolling price signals and momentum."""
+from math import ceil
+from statistics import median
 
 
 def signals(prices):
@@ -31,3 +33,21 @@ class TechnicalAgent:
             observations[s] = dict(bid=bid, ask=ask, signals=signals(prices),
                                    change_bps=round(change * 10000, 4))
         return observations
+
+
+def research_context(book, observations, shortlist, config):
+    """Add contemporaneous evidence for C without changing the technical triggers."""
+    moves = [o["change_bps"] for s, o in observations.items() if len(book["history"][s]) >= 6]
+    benchmark = median(moves) if len(moves) >= 5 else None
+    for symbol, row in shortlist.items():
+        prices = book["history"][symbol]
+        bid, ask = row["bid"], row["ask"]
+        entry = ask + ceil(ask * config["slip"] / 10000)
+        exit_bid = bid - ceil(bid * config["slip"] / 10000)
+        row["cost_bps"] = round((entry - exit_bid) * 10000 / entry, 2)
+        if len(prices) >= 6:
+            row["up_steps"] = sum(b > a for a, b in zip(prices[-6:-1], prices[-5:]))
+            if benchmark is not None:
+                row["relative_5m_bps"] = round(row["change_bps"] - benchmark, 2)
+        if len(prices) == 16:
+            row["prior_10m_bps"] = round(10000 * (prices[-6] / prices[0] - 1), 2)

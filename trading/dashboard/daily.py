@@ -4,6 +4,7 @@ import sqlite3
 from contextlib import closing
 
 from trading.config import settings
+from trading.portfolio.objective import TARGET_PERCENT, daily_result
 
 import streamlit as st
 
@@ -22,6 +23,8 @@ def show_day(db, mode, label):
     day = st.selectbox("Trading date · New York", list(by_date), index=default,
                        format_func=lambda d: f"{d} · {by_date[d]['status']}")
     r = by_date[day]
+    st.caption(f"Daily pass threshold · {TARGET_PERCENT}% net gain on opening equity. "
+               "Only completed sessions with no open positions are scored.")
     screen = load(settings.ROOT, day, "confirmed") or load(settings.ROOT, day, "preliminary")
     if screen:
         movers = f"{screen['advancing']} up · {screen['declining']} down"
@@ -77,6 +80,10 @@ def show_day(db, mode, label):
     gains = sum(round(s["Gains ($)"]*100) for s in stocks)
     losses = sum(round(s["Losses ($)"]*100) for s in stocks)
     net = r["pnl_cents"]
+    score = daily_result(r)
+    if score["target_cents"] is not None:
+        st.caption(f"Day return {score['return_pct']:+.3f}% · Required profit "
+                   f"USD {score['target_cents']/100:,.2f} · {score['target_status'].upper()}")
     if (gains + losses != r["realized_cents"] or
             sum(round(s["Day P&L ($)"]*100) for s in stocks) != net):
         st.error("Trade details do not reconcile with the recorded daily total. Check the journal.")
@@ -96,6 +103,9 @@ def show_day(db, mode, label):
         st.markdown(f"**{title}**")
         money = {key: st.column_config.NumberColumn(format="%.2f")
                  for key in rows[0] if "($)" in key}
+        for key in ("Shares", "Bought", "Sold", "Open shares"):
+            if key in rows[0]:
+                money[key] = st.column_config.NumberColumn(format="%.6f")
         st.dataframe(rows, hide_index=True, column_config=money)
         st.download_button(f"Download {name} CSV", csv_text(rows),
                            file_name=f"{mode}-{day}-{name}.csv", mime="text/csv", on_click="ignore")

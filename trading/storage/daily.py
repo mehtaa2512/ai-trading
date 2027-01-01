@@ -5,6 +5,8 @@ from collections import defaultdict
 from decimal import Decimal
 from io import StringIO
 
+from trading.portfolio.quantity import SCALE, amount, units
+
 
 def daily_details(db):
     """Use only the last valid bid available on each date, never a later quote."""
@@ -21,29 +23,30 @@ def daily_details(db):
         for at, symbol, action, qty, fill, pnl, strategy, reason, raw in events[day]:
             stock = stocks[symbol]
             if action == "BUY":
-                stock["bought"] += qty
+                stock["bought"] += units(qty)
                 held[symbol] = dict(entry=fill, time=at, qty=qty, strategy=strategy,
-                                    reason=reason, basis=fill)
+                                    reason=reason, basis=amount(fill, qty))
             if action in ("BUY", "HOLD"):
                 held[symbol]["mark"] = int(Decimal(str(json.loads(raw)["bp"])) * 100)
                 continue
             position = held.pop(symbol)
-            stock["sold"] += qty
+            stock["sold"] += units(qty)
             stock["gains" if pnl > 0 else "losses"] += pnl
-            contribution = (fill - position["basis"]) * qty
+            contribution = amount(fill, qty) - position["basis"]
             stock["change"] += contribution - pnl
             trades.append(trade_row(symbol, position, contribution, at, fill, pnl, reason))
 
         for symbol, position in held.items():
-            contribution = (position["mark"] - position["basis"]) * position["qty"]
+            mark = amount(position["mark"], position["qty"])
+            contribution = mark - position["basis"]
             stocks[symbol]["change"] += contribution
             trades.append(trade_row(symbol, position, contribution))
-            position["basis"] = position["mark"]
+            position["basis"] = mark
 
         rows = []
         for symbol, s in stocks.items():
             net = s["gains"] + s["losses"] + s["change"]
-            rows.append({"Stock": symbol, "Bought": s["bought"], "Sold": s["sold"],
+            rows.append({"Stock": symbol, "Bought": s["bought"]/SCALE, "Sold": s["sold"]/SCALE,
                          "Open shares": held.get(symbol, {}).get("qty", 0),
                          "Gains ($)": s["gains"]/100, "Losses ($)": s["losses"]/100,
                          "Unrealized change ($)": s["change"]/100, "Day P&L ($)": net/100})
@@ -69,5 +72,6 @@ def csv_text(rows):
     writer.writerow(rows[0].keys())
     for row in rows:
         writer.writerow("'" + v if isinstance(v, str) and v.lstrip().startswith(("=", "+", "-", "@"))
-                        else f"{v:.2f}" if isinstance(v, float) else v for v in row.values())
+                        else f"{v:.6f}" if k in ("Shares", "Bought", "Sold", "Open shares") and isinstance(v, float)
+                        else f"{v:.2f}" if isinstance(v, float) else v for k, v in row.items())
     return buf.getvalue()

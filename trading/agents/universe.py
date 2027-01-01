@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from http.client import HTTPException
 
 from trading.agents.scanner import price_pair
+from trading.portfolio.quantity import quantity
 from trading.market_data import alpaca
 
 LIMIT = 50
@@ -75,7 +76,7 @@ def candidate(symbol, snapshot, at, opening, config):
                 volume_pace=round(pace, 2) if regular else None)
 
 
-def select(snapshots, at, opening, config, mentions=None):
+def select(snapshots, at, opening, config, mentions=None, *, fractionable=()):
     rows = []
     for symbol, snapshot in snapshots.items():
         try:
@@ -91,7 +92,9 @@ def select(snapshots, at, opening, config, mentions=None):
     eligible = []
     for row in rows:
         cents = round(row["price"]*100)
-        if cents + math.ceil(cents*config["slip"]/10000) <= cap:
+        row["fractionable"] = row["symbol"] in fractionable
+        entry = cents + math.ceil(cents*config["slip"]/10000)
+        if quantity(entry, cap, row["fractionable"]):
             eligible.append(row)
     ranked = sorted(eligible, key=lambda r: (-r["score"], r["symbol"]))
     movers = [r for r in rows if r["source"] != "Prior close"]
@@ -104,7 +107,9 @@ def select(snapshots, at, opening, config, mentions=None):
 
 
 def discover(opening, config, regular):
-    symbols = universe(alpaca.assets())
+    assets = alpaca.assets()
+    symbols = universe(assets)
+    fractionable = {a["symbol"] for a in assets if a.get("fractionable") is True}
     batches = [symbols[i:i+BATCH] for i in range(0, len(symbols), BATCH)]
     snapshots = {}
     with ThreadPoolExecutor(max_workers=3) as pool:
@@ -123,7 +128,7 @@ def discover(opening, config, regular):
     at = datetime.now(alpaca.NY)
     if (at >= opening) != regular or at.date() != opening.date():
         raise ValueError("Screen crossed the opening boundary")
-    result = select(snapshots, at, opening, config, mentions)
+    result = select(snapshots, at, opening, config, mentions, fractionable=fractionable)
     if regular and at-opening < timedelta(minutes=5) and result["eligible"] < LIMIT:
         raise ValueError("Waiting for opening liquidity")
     result["universe"] = len(symbols)

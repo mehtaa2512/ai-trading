@@ -33,7 +33,7 @@ class OllamaIntegration(unittest.TestCase):
                     co.pending["research"][0].result(timeout=3)
                 for i in range(16):
                     at = OPEN+i*MIN
-                    raw = {s: quote(at, 50 if i < 15 else 50.5) for s in ["AAPL","MSFT"]}
+                    raw = {s: quote(at, 10 if i < 15 else 10.1) for s in ["AAPL","MSFT"]}
                     process_quotes(co, at, raw)
                 for key in ["review", "agents"]:
                     co.pending[key][0].result(timeout=125)

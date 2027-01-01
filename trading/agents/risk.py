@@ -2,17 +2,18 @@
 from math import ceil
 
 from trading.portfolio.book import equity
+from trading.portfolio.quantity import amount, quantity
 
 
-def size(book, config, entry, stop, value):
+def size(book, config, entry, stop, value, fractional=False):
     risk = entry - stop + ceil(stop * config["slip"] / 10000)
-    return min(book["cash"] // entry,
-               value * config["allocation"] // (10000 * entry),
-               value * config["risk"] // (10000 * risk))
+    budget = min(book["cash"], value * config["allocation"] // 10000)
+    return quantity(entry, budget, fractional, risk, value * config["risk"] // 10000)
 
 
 class RiskAgent:
-    def __init__(self, book, config, paused, closing, quotes):
+    def __init__(self, book, config, paused, closing, quotes, fractionable=()):
+        self.fractionable = fractionable
         self.book, self.config = book, config
         self.floor = book["start"] * (10000 - config["daily_loss"]) // 10000
         self.paused, self.closing = paused, closing
@@ -34,13 +35,13 @@ class RiskAgent:
         book, c = self.book, self.config
         entry = ask + ceil(ask * c["slip"] / 10000)
         stop = entry - ceil(entry * c["stop"] / 10000)
-        qty = size(book, c, entry, stop, equity(book))
+        qty = size(book, c, entry, stop, equity(book), s in self.fractionable)
         reason = self.shutdown() or (
             "missing position quote" if self.missing else
             "already held" if s in book["holdings"] else
             "position limit" if not preview and len(book["holdings"]) >= c["positions"] else
             "entry limit" if book["entries"] >= c["entries"] else
             "spread" if (ask-bid)*10000 > bid*c["max_spread"] else
-            "daily budget" if equity(book) - qty * (entry - bid) <= self.floor else
+            "daily budget" if equity(book) - (amount(entry, qty) - amount(bid, qty)) <= self.floor else
             "insufficient budget" if qty <= 0 or stop <= 0 else "")
         return reason, qty, entry, stop

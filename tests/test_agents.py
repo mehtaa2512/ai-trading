@@ -4,14 +4,13 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from trading.config.settings import DEFAULTS
 from trading.orchestration.pipeline import scan
 from trading.agents.decision import DecisionAgent, Review, Verdict
 from trading.orchestration.coordinator import Orchestrator
 from trading.config.settings import MODES
 from trading.orchestration.session import process_quotes
 from trading.storage.journal import connect, initialize
-from tests.test_trial import OPEN, CLOSE, MIN, quote, entered
+from tests.test_trial import OPEN, CLOSE, MIN, quote, entered, LARGE_BOOK
 
 
 class Model:
@@ -34,7 +33,7 @@ class AgentTests(unittest.TestCase):
         for mode in MODES:
             db = connect(Path(folder.name)/mode)
             self.addCleanup(db.close)
-            initialize(db, [(OPEN, CLOSE)], dict(DEFAULTS, positions=1))
+            initialize(db, [(OPEN, CLOSE)], dict(LARGE_BOOK, positions=1))
             self.dbs[mode] = db
         self.co = Orchestrator(self.dbs, Model())
         self.addCleanup(self.co.close)
@@ -110,7 +109,7 @@ class AgentTests(unittest.TestCase):
     def test_emergency_exit_without_model(self):
         book = entered()
         at = OPEN+16*MIN
-        events = scan(book, {"AAPL":quote(at, 50.5)}, at, OPEN, CLOSE, DEFAULTS,
+        events = scan(book, {"AAPL":quote(at, 50.5)}, at, OPEN, CLOSE, LARGE_BOOK,
                       True, mode="agents")
         self.assertEqual(events[0][1:3], ("SELL", "emergency stop"))
         self.assertFalse(book["holdings"])

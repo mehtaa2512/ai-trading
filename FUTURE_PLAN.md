@@ -1,6 +1,6 @@
 # Future plan for the US stock trading prototype
 
-Updated December 31, 2026 · Local paper trial · January 4–15, 2027
+Updated January 1, 2027 · Local paper trial · January 4–15, 2027
 
 **The first ten sessions will test reliability and whether every dollar of simulated profit or loss can be explained.** The worker is configured for ten sessions. No market-session results are available yet. Keep capital, market snapshots, execution assumptions and risk limits comparable across portfolios.
 
@@ -8,17 +8,19 @@ See the [original MVP](PROJECT_MVP.md), [code map](trading/README.md) and [opera
 
 ## Established baseline
 
+The objective is to maximize expected daily net paper profit subject to existing controls. A completed session needs at least 10% net profit on opening equity to pass. Higher returns count in full. Report missed and incomplete sessions separately. The model cannot change limits or chase losses. Profitability remains unproven.
+
 Alpaca supplies read-only IEX market data, sessions, US stock listings and news. A shared daily screen selects up to 50 stocks. The worker samples quotes each minute and continues monitoring carried holdings. Cash, fills, decisions and assessments stay in separate local SQLite journals. No broker orders are sent.
 
 | Portfolio | Starting cash | What it tests |
 |---|---:|---|
-| A · Rules | $1,000 | Rolling breakout, momentum and moving average crossover with deterministic exits |
-| B · AI entry review | $1,000 | Whether local Qwen review improves entry selection compared with A |
-| C · Multi-agent | $1,000 | Whether headlines, AI ranking and discretionary exits together improve results compared with B |
+| A · Rules | $200 | Rolling breakout, momentum and moving average crossover with deterministic exits |
+| B · AI entry review | $200 | Whether local Qwen review improves entry selection compared with A |
+| C · Multi-agent | $200 | Whether headlines, AI ranking and discretionary exits together improve results compared with B |
 
-Current limits are five positions, ten entries per day, 10% allocation per stock, 0.5% planned risk per entry and a 1% daily loss shutdown. Stops are 1% below entry and targets 2% above. Entries stop 15 minutes before close. Price gaps, missing quotes and polling delays can produce larger losses or leave positions open.
+Current limits are four positions, twelve entries per day, 25% allocation per stock, 1% planned risk cap per entry and a 3% daily loss shutdown. Stops are 2% below entry and targets 4% above. Entries stop 15 minutes before close. Price gaps, missing quotes and polling delays can produce larger losses or leave positions open.
 
-The initial $100 per-stock budget includes slippage. Whole shares only. The December 31 observation of 8 eligible stocks, 25 spread rejections and 17 over budget came from an earlier 50-stock sample. Measure eligibility again with the daily screen.
+The initial $50 per-stock budget includes slippage. Alpaca-eligible stocks support fractional purchases down to six decimal places with a $1 minimum. Other stocks require whole shares. The December 31 observation of 8 eligible stocks, 25 spread rejections and 17 over budget came from an earlier 50-stock sample using $1,000 per portfolio. Measure eligibility again with the daily screen.
 
 ## Completed work and evidence
 
@@ -48,6 +50,14 @@ The combined filter requires all three inputs. Pending or unknown results leave 
 - The [two-day rehearsal](tests/test_rehearsal.py) used synthetic quotes, scripted verdicts and temporary journals. All three portfolios recorded 390 scans on day one and 389 on day two after a forced quote timeout. Day two was correctly marked incomplete. The test exercised planner failures, unavailable FMP data, a manual restart, reports, balance checks and zero positions remaining at close.
 - Separate read-only checks reached Alpaca and both FMP endpoints. AAPL and MSFT returned shadow metrics using SPY and QQQ. [Indicator tests](tests/test_shadow.py) cover time boundaries, weighting, missing data, pagination and repeated entries.
 - The rehearsal preserved the baseline trades. Its synthetic P&L provides no estimate of future returns. Real-session latency, feed coverage and strategy performance remain open questions.
+
+### January 1 · Portfolio C validation replay
+
+On the December 31 IEX replay, paper-v5 rejected 43 of 184 reviews. There were 23 oversized research batches and 20 sentiment and citation mismatches. The original C made no trades. The paper-v6 planner constrains requests to an allowed menu of four or fewer choices. Verdicts bind sentiment to a valid headline index per ticker. C also receives round-trip cost estimates, two momentum windows and watchlist-relative evidence. Approval still requires a score of at least 60 and an independently matching execution scan.
+
+The completed paper-v6 replay accepted all 179 review batches. Of 26 qualifying BUY verdicts, 12 resulted in trades. Three won and nine lost. The $200 simulation ended at $198.48, compared with $200 for the original C and $198.51 for A. This is a validation improvement with worse trading results. All three used the same 389 scans and missed the first opening minute, leaving the session unscored. The data informed development and cannot establish an independent profit estimate.
+
+For the next comparison, freeze the settings and measure opportunity quality on unseen days. Separate price movement from spread and slippage, record the reasons approvals expire, and compare performance with cash. Avoid tuning entry thresholds to the December 31 outcomes.
 
 ## First experiment and review dates
 
@@ -102,7 +112,7 @@ On day 10, review each shadow rule independently and in combination. Require a l
 
 1. **Market data.** Capture timestamped bid, ask, sizes and one-minute open, high, low, close and volume. Track gaps, corporate actions, feed coverage and the stock universe as it existed on each date. Investigate streaming only after measuring what minute polling misses.
 2. **Historical replay.** Reuse the production decision pipeline with a simulated clock and separate journals. Begin with 30–60 sessions of deterministic replay if data is available. Model spreads, fees, slippage, latency, partial fills and available liquidity. Use only evidence available at decision time. Keep a later period untouched for validation.
-3. **Fractional shares.** Prototype $10, $20, $50 and $100 allocations for eligible stocks. Use fixed precision for quantity and explicit cash rounding. Verify partial exits, residual shares, minimum order size and exact reconciliation. Compare with whole shares under identical limits.
+3. **Fractional shares.** Replay the current fractional implementation against whole shares under identical limits. Test partial exits and residual balances separately before enabling anything beyond full-position sales.
 4. **Signals and market conditions.** Replay the three shadow filters using data available at decision time with full capital reallocation. Then test opening range breakout, RSI mean reversion, EMA, MACD and sector momentum separately. Check results across trending, sideways and volatile sessions. Require adequate volume data before interpreting volume signals.
 5. **Portfolio D.** Clone C in an isolated replay. Change only the exit policy, starting with a trailing stop. Test time-based exits, ATR-based stops, dynamic targets, partial profit taking and adding to positions in separate runs. Preserve the same total risk budget.
 6. **Capital rotation.** Compare holding, selling, switching and holding cash after costs. Account for concentration, liquidity and correlated positions. Require evidence that a replacement improves results beyond simple score ranking.

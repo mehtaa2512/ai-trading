@@ -60,7 +60,7 @@ class Rehearsal(unittest.TestCase):
         initialize(db, sessions, settings.DEFAULTS)
         db.close()
         symbols = ["".join(s) for s in islice(product(ascii_uppercase, repeat=3), 3285)]
-        assets = [dict(symbol=s, tradable=True, status="active", exchange="NYSE",
+        assets = [dict(symbol=s, tradable=True, fractionable=True, status="active", exchange="NYSE",
                        name="Example Common Stock", **{"class": "us_equity"}) for s in symbols]
         at = OPEN-90*MIN
         restarted = False
@@ -74,16 +74,16 @@ class Rehearsal(unittest.TestCase):
 
         def snapshots(batch):
             previous = at - (4 if at.date() == OPEN.date() else 1)*DAY
-            bar = dict(t=previous.isoformat(), c=50, v=100000)
-            return {s: dict(latestQuote=quote(at), prevDailyBar=bar, dailyBar=bar) for s in batch}
+            bar = dict(t=previous.isoformat(), c=10, v=100000)
+            return {s: dict(latestQuote=quote(at, 10), prevDailyBar=bar, dailyBar=bar) for s in batch}
 
         def quotes(selected):
             minute = int((at-OPEN).total_seconds()//60) % 1440
             if at.date() != OPEN.date() and minute == 100:
                 raise TimeoutError()
-            price = 50 if minute < 15 else 50.5 if minute < 40 else 52
+            price = 10 if minute < 15 else 10.1 if minute < 40 else 10.5
             if minute >= 340:
-                price = 52.5
+                price = 10.7
             return {s: quote(at, price) for s in selected}
 
         def plan(evidence, definitions):
@@ -99,7 +99,7 @@ class Rehearsal(unittest.TestCase):
             return {}
 
         def indicators(opening, cutoff, stocks):
-            return {s: dict(rvol=2, vwap=49, SPY=1, QQQ=1) for s in stocks}
+            return {s: dict(rvol=2, vwap=9, SPY=1, QQQ=1) for s in stocks}
 
         def synchronize(coordinator, state, watchlist):
             heartbeat(coordinator, state, watchlist)
@@ -141,6 +141,8 @@ class Rehearsal(unittest.TestCase):
                 self.addCleanup(db.close)
                 sessions = db.execute("SELECT day,status,scans,buys,sells,open_positions,"
                                       "pnl_cents,equity_cents FROM days ORDER BY day").fetchall()
+                self.assertGreater(db.execute("SELECT COUNT(*) FROM decisions WHERE action='BUY' "
+                                              "AND shares != CAST(shares AS INTEGER)").fetchone()[0], 0)
                 balance = settings.DEFAULTS["capital"]
                 for i, (day,status,scans,buys,sells,held,pnl,equity) in enumerate(sessions):
                     self.assertEqual((status, scans), (("finished",390),("incomplete",389))[i])

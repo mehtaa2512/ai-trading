@@ -2,8 +2,8 @@
 from pathlib import Path
 
 
-DEFAULTS = dict(capital=100_000, risk=50, daily_loss=100, allocation=1000,
-                positions=5, entries=10, stop=100, target=200, slip=2,
+DEFAULTS = dict(capital=20_000, risk=100, daily_loss=300, allocation=2500,
+                positions=4, entries=12, stop=200, target=400, slip=2,
                 max_age=30, max_spread=20)
 
 

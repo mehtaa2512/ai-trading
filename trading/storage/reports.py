@@ -3,6 +3,7 @@ import csv
 import os
 
 from trading.config.settings import ROOT
+from trading.portfolio.objective import daily_result
 from trading.storage.daily import csv_text, daily_details
 
 
@@ -12,8 +13,12 @@ def report(db, root=ROOT):
     temp = path.with_suffix(f".{os.getpid()}.tmp")
     with temp.open("w", newline="") as file:
         writer = csv.writer(file)
-        writer.writerow([col[0] for col in rows.description])
-        writer.writerows(rows)
+        columns = [col[0] for col in rows.description]
+        fields = ["target_pct", "target_cents", "return_pct", "target_status"]
+        writer.writerow(columns + fields)
+        for row in rows:
+            score = daily_result(dict(zip(columns, row)))
+            writer.writerow([*row, *(score[k] for k in fields)])
     temp.replace(path)
 
     # Completed sessions are immutable. Rebuild any missing files from the journal.

@@ -78,7 +78,7 @@ class Guardrails(unittest.TestCase):
         book, shortlist = portfolio(DEFAULTS), {}
         for i in range(16):
             at = OPEN+i*MIN
-            raw = {s: quote(at, price + (i == 15)) for s,price in [("AAPL", 200), ("INTC", 40)]}
+            raw = {s: quote(at, price + (i == 15)) for s,price in [("AAPL", 200), ("INTC", 10)]}
             scan(book, raw, at, OPEN, CLOSE, DEFAULTS, mode="agents", shortlist=shortlist)
         self.assertEqual(list(shortlist), ["INTC"])
         obs = {"AAPL": {"change_bps": 60}, "INTC": {"change_bps": 50}}

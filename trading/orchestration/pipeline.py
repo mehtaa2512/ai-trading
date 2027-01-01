@@ -3,17 +3,17 @@ from trading.agents.allocation import AllocationAgent
 from trading.agents.execution import ExecutionAgent
 from trading.agents.risk import RiskAgent
 from trading.agents.scanner import MarketScanner
-from trading.agents.technical import TechnicalAgent
+from trading.agents.technical import TechnicalAgent, research_context
 
 
 def scan(book, raw, now, opening, closing, config, paused=False, *, mode="rules",
-         review=None, shortlist=None):
+         review=None, shortlist=None, fractionable=()):
     """Synchronous part of orchestration. No I/O or model calls on the risk path."""
     quotes = MarketScanner.collect(book, raw, now, opening, config)
     if quotes is None:
         return []
     observations = TechnicalAgent.analyze(book, quotes)
-    risk = RiskAgent(book, config, paused, (closing - now).total_seconds() <= 900, quotes)
+    risk = RiskAgent(book, config, paused, (closing - now).total_seconds() <= 900, quotes, fractionable)
     risk.shutdown()
     execution = ExecutionAgent(risk, now)
     events, candidates, approved = [], [], {}
@@ -58,4 +58,6 @@ def scan(book, raw, now, opening, closing, config, paused=False, *, mode="rules"
         eligible = {s: o for s, o in observations.items() if s in book["holdings"]
                     or (o["signals"] and not risk.authorize(s, o["bid"], o["ask"], preview=True)[0])}
         shortlist.update(AllocationAgent.shortlist(book, eligible))
+        if mode == "agents":
+            research_context(book, observations, shortlist, config)
     return events

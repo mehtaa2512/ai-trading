@@ -14,6 +14,8 @@ Our initial focus will be the US stock market (NASDAQ and NYSE), with the flexib
 
 We are not looking to build another basic trading bot or an AI chatbot that predicts stock prices. We want to build a scalable, data-driven, algorithmic trading platform.
 
+For the current paper MVP, maximize expected end-of-day profit after spreads and slippage within fixed risk limits. Each completed session needs a minimum 10% net gain to pass ($20 on $200 opening equity). Higher returns count in full. The system may hold cash, miss the range or lose money. Return goals never override risk or data checks.
+
 2. Core Objectives
 
 * Automatically scan hundreds of stocks throughout the trading day.
@@ -234,11 +236,13 @@ All settings must be configurable.
 
 Illustrative initial paper-trading configuration:
 
-* Starting virtual capital: $10,000
-* Maximum risk budget per trade: 0.5%
-* Daily loss shutdown threshold: 1%
-* Maximum concurrent positions: 5
-* Maximum allocation per stock: 10%
+* Starting virtual capital of $200 in each of three independent simulated portfolios
+* Fractional purchases for Alpaca-eligible stocks with a $1 minimum and six decimal places, otherwise whole shares
+* Maximum risk budget per trade: 1%
+* Daily loss shutdown threshold: 3%
+* Maximum concurrent positions: 4
+* Maximum allocation per stock: 25%
+* Up to twelve entries per day with 2% stops and 4% profit-taking thresholds
 * No leverage initially
 * No options trading initially
 * No automatic deposits
@@ -518,6 +522,6 @@ We are not chasing unrealistic overnight returns. We want to develop a platform 
 
 Let’s build this together as a serious engineering and financial technology project, starting with a small MVP and gradually evolving it into a sophisticated autonomous AI trading platform.
 
-I’ve proposed a US-market-first, paper-trading-first approach, with an adjustable $10,000 virtual portfolio. The division of responsibilities is also a proposal rather than a fixed assignment.
+I’ve proposed a US-market-first, paper-trading-first approach, with adjustable $200 virtual portfolios. The division of responsibilities is also a proposal rather than a fixed assignment.
 
 Given your experience in data engineering, metadata-driven frameworks, Python, SQL and deployment pipelines, you could lead the platform architecture while your partner focuses on AI agents and trading intelligence. That would give you complementary development responsibilities while maintaining joint ownership of the product.

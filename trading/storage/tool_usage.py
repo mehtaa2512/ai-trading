@@ -1,6 +1,6 @@
 """Read-only Portfolio C research metrics, grouped by review date in New York."""
 import json
-from collections import defaultdict
+from collections import Counter, defaultdict
 
 from trading.agents.tools import DESCRIPTIONS
 
@@ -37,7 +37,20 @@ def usage(db, day=None):
             batches[at] = (model, json.loads(result))
         else:
             reviews[at] = (json.loads(result), error)
-    entries = entry_outcomes(db) if batches else {}
+    entries = entry_outcomes(db) if reviews else {}
+    decisions = []
+    failures = Counter()
+    for at, (verdicts, error) in reviews.items():
+        if error:
+            failures[error] += 1
+            continue
+        filled = {s for s, _ in entries.get(at, [])}
+        for symbol, verdict in verdicts.items():
+            decisions.append(dict(
+                review_et=at, symbol=symbol, action=verdict.get("action"),
+                score=verdict.get("score"), priority=verdict.get("priority"),
+                eligible=verdict.get("action") == "BUY" and verdict.get("score", 0) >= 60,
+                bought=symbol in filled, reason=verdict.get("reason", "")))
     calls = []
     for at, (model, batch) in batches.items():
         verdicts, error = reviews.get(at, ({}, "Pending or missing"))
@@ -67,5 +80,6 @@ def usage(db, day=None):
             avg_ms=round(sum(times)/len(times)) if times else None,
             buys=sum(r["buys"] for r in rows), closed=closed,
             pnl_usd=round(sum(r["pnl_usd"] or 0 for r in rows), 2) if closed else None))
-    return dict(reviews=len(reviews), failed=sum(bool(err) for _, err in reviews.values()),
+    return dict(reviews=len(reviews), failed=sum(failures.values()), errors=dict(failures),
+                decisions=decisions,
                 fmp=sum(r["source"] == "FMP" for r in calls), summary=summary, calls=calls)

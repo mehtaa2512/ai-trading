@@ -36,6 +36,7 @@ Start with [trial.py](trial.py) to follow the worker from startup through the ma
 | [market_data/fundamentals.py](market_data/fundamentals.py) | Optional quarterly income statements and upcoming earnings through FMP. |
 | [market_data/alpaca.py](market_data/alpaca.py) | Fetch asset metadata, snapshots, quotes, market sessions and news. |
 | [models/prompts.py](models/prompts.py) | Versioned decision, research, challenge and after-close instructions. |
+| [models/structured.py](models/structured.py) | Build allowed research requests and ticker-specific verdicts for local Qwen. |
 | [models/challenge.py](models/challenge.py) | Optional veto for borderline paper entries with a persistent daily budget. |
 | [models/provider.py](models/provider.py) | Define the provider interface and choose the adapter. |
 | [models/ollama.py](models/ollama.py) | Define the response schema and local Ollama request. |

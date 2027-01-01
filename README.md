@@ -1,14 +1,20 @@
 # US equities · local paper trial
 
-This first milestone uses real-time [Alpaca IEX quotes](https://docs.alpaca.markets/reference/stocklatestquotes-1) and the [market calendar](https://docs.alpaca.markets/us/reference/getcalendar-1). The worker also reads [Alpaca news](https://docs.alpaca.markets/reference/news-3). All broker requests are GET requests. No account balances, orders, deposits or transfers are involved. All fills and the $1,000 virtual portfolio live in SQLite on this Mac.
+This first milestone uses real-time [Alpaca IEX quotes](https://docs.alpaca.markets/reference/stocklatestquotes-1) and the [market calendar](https://docs.alpaca.markets/us/reference/getcalendar-1). The worker also reads [Alpaca news](https://docs.alpaca.markets/reference/news-3). All broker requests are GET requests. No account balances, orders, deposits or transfers are involved. All fills and the $200 virtual portfolio live in SQLite on this Mac.
 
 See the [code map](trading/README.md) for a file-by-file guide and the order in which the agents run.
 
 See the [future plan](FUTURE_PLAN.md) for trial milestones, recovery policies and strategy experiments.
 
+## Daily objective
+
+Maximize expected end-of-day simulated profit after spread and slippage while respecting every risk limit. A completed day with all positions closed passes at a net gain of at least 10% of session-opening equity ($20 on $200), rounded up to the nearest cent. Higher gains count in full. A completed flat or losing day fails. Running sessions remain provisional. Missed and incomplete sessions are unscored. The dashboard and daily.csv show the result per portfolio. The threshold cannot trigger trades or relax controls. A $50 position gaining 4% earns about $2 before costs. The trial has no evidence of sustainable 10% daily returns.
+
+Size fractional purchases down to six decimal places, subject to a $1 minimum entry. Round each fill value and marked holding to the nearest cent, half up. Exits sell the entire position, including fractions. These are local simulation assumptions. No account or order API is used.
+
 ## Trading agents and three independent portfolios
 
-Each portfolio starts with $1,000 virtual cash. At the default 10% allocation limit, a new portfolio can spend up to $100 per stock, including slippage. Whole shares above that budget are skipped. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
+Each portfolio starts with $200 virtual cash. At the default 25% allocation limit, a new portfolio can spend up to $50 per stock, including slippage. The worker checks the [Alpaca fractional eligibility flag](https://docs.alpaca.markets/us/docs/fractional-trading) daily. Only a true flag permits fractional purchases. Missing or false flags restrict the symbol to whole shares. The coordinator passes identical minute snapshots to each SQLite book. Never sum their balances. Compare results for the same dates and check data coverage first.
 
 | Dashboard | Entry and exit policy | Storage under .local/trial |
 |---|---|---|
@@ -30,15 +36,15 @@ The [selector](trading/agents/universe.py) screens active, tradable NYSE and Nas
 
 - **90 minutes before opening** the worker builds an indicative list and starts research. It refreshes the screen 10 minutes before opening. If recent premarket trades are unavailable it labels prior-close prices explicitly.
 - **At the open** a fresh IEX snapshot scan confirms up to 50 stocks for all portfolios. The confirmed list is locked for that session and restored after a restart. No preliminary price can trigger an entry. Fewer than 50 eligible stocks in the first five minutes triggers another attempt. Later the list may be shorter.
-- **Eligibility** requires a price of at least $5, at least $100,000 in prior IEX dollar volume, a move within 25% of the prior close, and room for one share including slippage within the initial allocation. The regular screen also checks quote age and spread. Individual portfolios recheck affordability against current equity.
+- **Eligibility** requires a price of at least $5, at least $100,000 in prior IEX dollar volume, a move within 25% of the prior close, and room within the initial allocation for a whole share or an eligible fraction including slippage. The regular screen also checks quote age and spread. Individual portfolios recheck affordability against current equity.
 - **Ranking** favors turnover, absolute movement, volume pace, narrow spreads and a small bonus for appearing in the latest 50 market news items. Headlines can be absent or unrelated. The sample is limited to IEX snapshots. These are exploratory weights, not a forecast.
 - **Recovery** retries failed screens after a minute. Until confirmation, only carried positions are monitored for exits. The scanner preserves missing quotes as skipped observations. Quote coverage measures valid versus requested quotes. The separate scan count shows missed minutes.
 
 In **Daily report**, expand **Daily watchlist** to inspect ranks, prices and market breadth or download CSV. Snapshots of the preliminary and confirmed lists are stored in `.local/trial/watchlists/`. The clock uses New York time.
 
-## Qwen research tools in paper-v3
+## Qwen research tools in paper-v6
 
-Only portfolio C uses [Ollama tool calling](https://docs.ollama.com/capabilities/tool-calling). Its background review first asks Qwen which facts to check. The planner sees ticker names, held flags, technical signals, price changes and whether headlines exist. It never sees the headlines themselves. Python validates the entire request, fetches bounded results and passes them as untrusted evidence into the final structured review. That review cannot call tools again. The initial daily selection stays deterministic and A and B keep their baseline workflows.
+Portfolio C asks Qwen to select one to four research requests from a menu built for that shortlist. The local adapter uses a JSON schema to limit the choices. Python checks the result and dispatches each unique request once. The planner sees ticker names, held flags, technical signals, price changes and whether headlines exist. It never sees the headlines themselves. Python validates the entire request, fetches bounded results and passes them as untrusted evidence into the final structured review. That review cannot call tools again. The initial daily selection stays deterministic and A and B keep their baseline workflows.
 
 | Tool | Evidence and limits |
 |---|---|
@@ -54,9 +60,13 @@ Each batch permits up to four calls. Ticker arguments must match the current sho
 
 Financial Modeling Prep is disabled by default. It requires separate access to [income statements](https://site.financialmodelingprep.com/developer/docs/stable/income-statement) and the [earnings calendar](https://site.financialmodelingprep.com/developer/docs/stable/earnings-calendar). If authorized, set TRADING_FMP=1 and FMP_API_KEY in the local .env and restart the worker. Confirm plan limits first. Only the statement ticker or calendar date range is sent to FMP with its own API key. Both endpoints responded in the December 31, 2026 readiness check.
 
-## Guardrails in paper-v3
+## Guardrails in paper-v6
 
-The [versioned prompts](trading/models/prompts.py) treat headlines as untrusted. Portfolio A uses rules. B requests a technical review. C combines news interpretation, assessment and relative priority in a single structured review following the tool request. Each ticker gets a research note, a sentiment label, a one-based headline reference (zero for unknown), and a priority from 0 to 5. A reference verifies that an item exists, not that the interpretation is accurate. Negative or mixed sentiment and zero priority veto C entries. Rank surviving C entries by priority, score and momentum. Python screens spreads and affordability before a review and checks every limit again before each fill. AI cannot size positions or bypass exits.
+The [versioned prompts](trading/models/prompts.py) treat headlines as untrusted. Portfolio A uses rules. B requests a technical review. C combines news interpretation, assessment and relative priority in a single structured review following the tool request. The response schema requires one verdict per ticker and limits actions to those valid for its holding state. Sentiment and the headline index are a single choice. Unknown always uses index zero. Other choices require an existing headline for that ticker. Python independently validates the decoded reviews, research notes, scores and priorities. A reference verifies that an item exists, not that the interpretation is accurate. Negative or mixed sentiment and zero priority veto C entries. Rank surviving C entries by priority, score and momentum. Python screens spreads and affordability before a review and checks every limit again before each fill. AI cannot size positions or bypass exits.
+
+C compares the last five minutes with the prior ten minutes, counts rising one-minute steps, and compares the five-minute move with the watchlist median when at least five symbols have enough history. The estimate of round-trip cost includes the current bid-ask spread and adverse slippage on both sides. Absent news is an uncertainty. The model can approve a strong price signal without a news catalyst. Failed research requests still block affected entries.
+
+Under **Research tool usage**, compare rejected batches with valid ticker decisions, BUY recommendations scoring at least 60 and purchases linked to those reviews. Export the decisions CSV for the score, priority, rationale and purchase link. A BUY can lose its matching signal before execution.
 
 The worker locks the trial directory. A dedicated thread fetches news. Three consecutive failures on a background task pause that task for five minutes. The dashboard displays the latest heartbeat and warns after 150 seconds without one. A heartbeat confirms the worker loop is running, not that market data is fresh. A crash still requires a restart.
 
@@ -126,8 +136,8 @@ The journal in `.local/trial/journal.sqlite` stores the configuration, book, dai
 
 - Poll up to 50 selected US stocks plus carried positions once per minute. [Basic IEX coverage](https://docs.alpaca.markets/docs/about-market-data-api) represents one venue. Missing, crossed, future, pre-session and older-than-30-second quotes are skipped. A gap resets the affected price window. A missing held quote blocks new entries. Failed polls are logged and retried next minute.
 - Use consecutive midpoint samples for a rolling 15-minute high breakout, 0.4% five-minute momentum and a 5/15 simple moving average crossover. Any signal qualifies. Rank by five-minute return, then symbol. These exploratory rules generate the shared candidate universe.
-- Buy whole shares at the observed ask plus 2 basis points and sell at the bid less 2 basis points, rounded adversely to cents. Reject entry spreads above 20 basis points. Assume immediate full fills and zero commissions. No queue, depth, latency, market impact, dividends or corporate actions are modeled.
-- Limit planned risk to 0.5% and allocation to 10% of equity per entry, with five positions, ten entries per day and no borrowing. Exit on a sampled 1% stop or 2% target. At 1% daily marked loss, emergency stop or in the last 15 minutes, block entries and attempt exits on fresh quotes. Gaps can exceed limits. Unclosed positions are retried next session.
+- Buy at the observed ask plus 2 basis points and sell at the bid less 2 basis points, rounded adversely to cents. Reject entry spreads above 20 basis points. Assume immediate full fills and zero commissions. No queue, depth, latency, market impact, dividends or corporate actions are modeled.
+- Limit planned risk to 1% and allocation to 25% of equity per entry, with four positions, twelve entries per day and no borrowing. Exit on a sampled 2% stop or 4% target. At 3% daily marked loss, emergency stop or in the last 15 minutes, block entries and attempt exits on fresh quotes. Gaps can exceed limits. Unclosed positions are retried next session.
 - Five to ten sessions are useful for checking operations. They cannot establish a durable trading advantage.
 
 ## Development

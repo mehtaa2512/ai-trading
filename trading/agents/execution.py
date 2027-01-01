@@ -1,6 +1,8 @@
 """Simulate approved fills and update cash and holdings."""
 from math import ceil
 
+from trading.portfolio.quantity import amount
+
 
 class ExecutionAgent:
     def __init__(self, risk, now):
@@ -10,8 +12,9 @@ class ExecutionAgent:
         book, c = self.risk.book, self.risk.config
         p = book["holdings"].pop(s)
         fill = max(0, bid - ceil(bid * c["slip"] / 10000))
-        pnl = (fill - p["entry"]) * p["qty"]
-        book["cash"] += fill * p["qty"]
+        proceeds = amount(fill, p["qty"])
+        pnl = proceeds - amount(p["entry"], p["qty"])
+        book["cash"] += proceeds
         book["realized"] += pnl
         self.risk.shutdown()
         return s, "SELL", reason, p["strategy"], p["qty"], fill, pnl
@@ -22,7 +25,7 @@ class ExecutionAgent:
         reason, qty, entry, stop = self.risk.authorize(s, bid, ask)
         if reason:
             return s, "REJECT", reason, strategy, 0, 0, 0
-        book["cash"] -= entry * qty
+        book["cash"] -= amount(entry, qty)
         book["entries"] += 1
         book["holdings"][s] = dict(
             entry=entry, mark=bid, qty=qty, stop=stop, strategy=strategy,

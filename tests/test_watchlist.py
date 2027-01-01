@@ -15,7 +15,7 @@ from trading.storage.journal import connect, initialize
 from trading.storage.watchlists import load, save
 
 
-def snapshot(price=50, volume=100000):
+def snapshot(price=10, volume=100000):
     yesterday = OPEN - timedelta(days=3)
     return dict(latestQuote=quote(OPEN, price),
                 dailyBar=dict(t=OPEN.isoformat(), v=500),
@@ -39,12 +39,12 @@ class WatchlistTests(unittest.TestCase):
     def test_eligibility_and_ranking(self):
         data = {s: snapshot() for s in SYMBOLS}
         data["NEW"] = snapshot()
-        data["STALE"] = dict(snapshot(), latestQuote=quote(OPEN-MIN, 50))
-        data["WIDE"] = dict(snapshot(), latestQuote=dict(quote(OPEN, 50), ap=51))
+        data["STALE"] = dict(snapshot(), latestQuote=quote(OPEN-MIN, 10))
+        data["WIDE"] = dict(snapshot(), latestQuote=dict(quote(OPEN, 10), ap=11))
         data["PENNY"] = snapshot(1)
-        data["COSTLY"] = snapshot(100)
+        data["COSTLY"] = snapshot(50)
         data["THIN"] = snapshot(volume=5)
-        data["GAP"] = dict(snapshot(), latestQuote=quote(OPEN, 70))
+        data["GAP"] = dict(snapshot(), latestQuote=quote(OPEN, 14))
         result = select(data, OPEN, OPEN, DEFAULTS, {"NEW"})
         self.assertEqual(result["eligible"], 51)
         self.assertEqual(len(result["stocks"]), 50)
@@ -54,7 +54,7 @@ class WatchlistTests(unittest.TestCase):
         snap = snapshot()
         snap["dailyBar"] = snap["prevDailyBar"]
         at = OPEN - 10*MIN
-        pre = dict(snap, latestTrade=dict(t=at.isoformat(), p=52))
+        pre = dict(snap, latestTrade=dict(t=at.isoformat(), p=11))
         rows = select({"ABC": snap, "XYZ": pre}, at, OPEN, DEFAULTS)["stocks"]
         self.assertEqual([r["source"] for r in rows], ["Premarket trade", "Prior close"])
 

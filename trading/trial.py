@@ -148,7 +148,10 @@ def run():
                         with conn:
                             conn.execute("INSERT INTO errors VALUES(?,?)", (now().isoformat(), message))
                 else:
-                    process_quotes(coordinator, now(), raw, flag.exists(), selected=selected)
+                    fractionable = {r["symbol"] for r in watchlist.current["stocks"]
+                                    if r.get("fractionable") is True} if selected else set()
+                    process_quotes(coordinator, now(), raw, flag.exists(), selected=selected,
+                                   fractionable=fractionable)
             try:
                 shadow.update()
             except Exception as exc:

@@ -1,10 +1,9 @@
 """Send structured review requests to local Ollama."""
 import json
-from copy import deepcopy
 from dataclasses import dataclass
 from http.client import HTTPConnection
 
-from . import prompts
+from . import prompts, structured
 
 
 SCHEMA = {
@@ -21,16 +20,6 @@ SCHEMA = {
     }}},
 }
 
-RESEARCH_SCHEMA = deepcopy(SCHEMA)
-_item = RESEARCH_SCHEMA["properties"]["reviews"]["items"]
-_item["properties"].update({
-    "sentiment": {"enum": ["positive", "negative", "mixed", "neutral", "unknown"]},
-    "citation": {"type": "integer", "minimum": 0, "maximum": 5},
-    "research": {"type": "string"},
-    "priority": {"type": "integer", "minimum": 0, "maximum": 5},
-})
-_item["required"] = list(_item["properties"])
-
 DAILY_FIELDS = ("observation", "limitations", "replay_check")
 DAILY_SCHEMA = {"type": "object", "additionalProperties": False,
                 "required": list(DAILY_FIELDS),
@@ -45,16 +34,14 @@ class Ollama:
         # Do not let untrusted news text influence tool dispatch.
         summary = {s: {k: row[k] for k in ("held", "change_bps", "signals")} |
                    {"has_news": bool(row.get("headlines"))} for s, row in evidence.items()}
-        msg = self.chat(prompts.PLAN, summary, 512, tools=definitions)
-        return msg.get("tool_calls", [])
+        return structured.tool_plan(self.generate, prompts.PLAN, summary, definitions)
 
     def review(self, evidence, *, trace=None):
-        research = any("headlines" in o for o in evidence.values())
-        prompt = prompts.DECISION + (prompts.RESEARCH if research else "")
-        if trace:
-            prompt += prompts.TOOL_CONTEXT
-            evidence = dict(observations=evidence, tool_results=trace)
-        return self.generate(prompt, RESEARCH_SCHEMA if research else SCHEMA, evidence, 2400)
+        if any("headlines" in o for o in evidence.values()):
+            return structured.research_review(
+                self.generate, prompts.DECISION + prompts.RESEARCH + prompts.TOOL_CONTEXT,
+                evidence, trace, SCHEMA["properties"]["reviews"]["items"])
+        return self.generate(prompts.DECISION, SCHEMA, evidence, 2400)
 
     def evaluate_day(self, evidence):
         return self.generate(prompts.DAILY, DAILY_SCHEMA, evidence, 600)

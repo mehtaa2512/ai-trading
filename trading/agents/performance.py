@@ -1,5 +1,6 @@
 """Read-only after-close analysis. Never feed model commentary into trading."""
 from trading.models.ollama import DAILY_FIELDS
+from trading.portfolio.objective import daily_result
 from trading.storage.daily import daily_details
 
 
@@ -8,6 +9,7 @@ def session_evidence(db, day):
                           open_positions,realized_cents,pnl_cents,equity_cents FROM days
                           WHERE day=?""", (day,))
     facts = dict(zip([x[0] for x in record.description], record.fetchone()))
+    facts.update(daily_result(facts))
     _, trades = daily_details(db)[day]
     # Exclude all untrusted headlines and free-form reasons from the postmortem.
     fields = ("Stock", "Shares", "Buy ($)", "Sell ($)", "Day P&L ($)", "Strategy")

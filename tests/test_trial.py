@@ -16,6 +16,10 @@ from trading.storage.journal import connect, initialize
 from trading.storage.reports import report
 from trading.storage.daily import daily_details
 
+# Preserve historical $50 quote and penny-accurate P&L scenarios.
+LARGE_BOOK = dict(DEFAULTS, capital=100_000, risk=50, daily_loss=100, allocation=1000,
+                  positions=5, entries=10, stop=100, target=200)
+
 SYMBOLS = """AAPL MSFT NVDA AMZN META GOOGL TSLA AMD INTC NFLX
 AVGO QCOM CSCO ADBE AMAT MU TXN ORCL IBM CRM
 JPM BAC WFC GS MS C V MA AXP SCHW
@@ -33,12 +37,12 @@ def quote(at, price=50):
 
 def sample(book, i, price=50, paused=False):
     at = OPEN + i*MIN
-    events = scan(book, {"AAPL": quote(at, price)}, at, OPEN, CLOSE, DEFAULTS, paused)
+    events = scan(book, {"AAPL": quote(at, price)}, at, OPEN, CLOSE, LARGE_BOOK, paused)
     return next(event for event in events if event[0] == "AAPL")
 
 
 def entered():
-    book = portfolio(DEFAULTS)
+    book = portfolio(LARGE_BOOK)
     for i in range(15):
         sample(book, i)
     assert sample(book, 15, 50.5)[1] == "BUY"
@@ -53,14 +57,25 @@ class EngineTest(unittest.TestCase):
         self.assertEqual(signals([100]*15+[100.1])[:1], ["15m breakout"])
 
     def test_risk(self):
-        book = portfolio(DEFAULTS)
-        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 1)
-        self.assertEqual(size(book, DEFAULTS, 10000, 8000, equity(book)), 0)
+        book = portfolio(LARGE_BOOK)
+        self.assertEqual(size(book, LARGE_BOOK, 10000, 9900, equity(book)), 1)
+        self.assertEqual(size(book, LARGE_BOOK, 10000, 8000, equity(book)), 0)
         book["cash"] = 9999
-        self.assertEqual(size(book, DEFAULTS, 10000, 9900, equity(book)), 0)
+        self.assertEqual(size(book, LARGE_BOOK, 10000, 9900, equity(book)), 0)
 
     def test_default_whole_share_limit(self):
-        book = portfolio(DEFAULTS)
+        for price, action in [(49.90, "BUY"), (50, "REJECT")]:
+            book = portfolio(DEFAULTS)
+            self.assertEqual(equity(book), 20_000)
+            for i in range(16):
+                at = OPEN+i*MIN
+                raw = {"AAPL": quote(at, price if i == 15 else 49)}
+                result = scan(book, raw, at, OPEN, CLOSE, DEFAULTS)
+            self.assertEqual(result[0][1], action)
+            self.assertLessEqual(20_000-book["cash"], 5_000)
+
+    def test_larger_whole_share_limit(self):
+        book = portfolio(LARGE_BOOK)
         self.assertEqual(equity(book), 100_000)
         for i in range(15):
             sample(book, i, 99)
@@ -81,7 +96,7 @@ class EngineTest(unittest.TestCase):
 
     def test_stale(self):
         book = entered()
-        results = scan(book, {"AAPL":quote(OPEN)}, OPEN+16*MIN, OPEN, CLOSE, DEFAULTS, True)
+        results = scan(book, {"AAPL":quote(OPEN)}, OPEN+16*MIN, OPEN, CLOSE, LARGE_BOOK, True)
         self.assertEqual(results[0][1], "SKIP")
         self.assertIn("AAPL", book["holdings"])
         self.assertNotIn("AAPL", book["history"])
@@ -110,7 +125,7 @@ class JournalTest(unittest.TestCase):
         self.root = Path(folder.name)
         self.db = connect(self.root)
         self.sessions = [(OPEN+timedelta(days=i), CLOSE+timedelta(days=i)) for i in range(5)]
-        initialize(self.db, self.sessions, DEFAULTS)
+        initialize(self.db, self.sessions, LARGE_BOOK)
 
     def tearDown(self):
         self.db.close()
@@ -177,7 +192,7 @@ class JournalTest(unittest.TestCase):
             self.assertEqual((status,buys,sells), ("finished",10,10))
             self.assertGreater(pnl,0)
         book = json.loads(self.db.execute("SELECT book FROM trial").fetchone()[0])
-        self.assertEqual(book["cash"], DEFAULTS["capital"] +
+        self.assertEqual(book["cash"], LARGE_BOOK["capital"] +
                          self.db.execute("SELECT SUM(pnl_cents) FROM days").fetchone()[0])
 
     def test_dashboard(self):

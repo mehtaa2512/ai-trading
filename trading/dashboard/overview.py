@@ -8,6 +8,7 @@ import streamlit as st
 from trading.config import settings
 from trading.dashboard.daily import show_day
 from trading.portfolio.book import equity
+from trading.portfolio.objective import daily_result
 
 
 LABELS = {"rules": "Rules", "review": "AI entry review", "agents": "Multi-agent"}
@@ -88,7 +89,9 @@ def overview():
     results = []
     for r in db.execute("SELECT * FROM days ORDER BY day"):
         requested = r["requested_quotes"] if "requested_quotes" in r.keys() else r["scans"]*50
-        results.append(dict(session=r["day"], status=r["status"], scans=f"{r['scans']}/{r['expected']}",
+        score = daily_result(r)
+        results.append(dict(session=r["day"], status=r["status"], target=score["target_status"],
+                            return_pct=score["return_pct"], scans=f"{r['scans']}/{r['expected']}",
                             coverage=f"{r['valid_quotes']/requested:.1%}" if requested else "—",
                             buys=r["buys"], sells=r["sells"], open=r["open_positions"],
                             realized=None if not r["scans"] else r["realized_cents"]/100,

@@ -6,7 +6,7 @@ from trading.orchestration.pipeline import scan
 from trading.portfolio.book import equity
 
 
-def tick(db, now, raw=None, paused=False, *, mode="rules", review=None, shortlist=None):
+def tick(db, now, raw=None, paused=False, *, mode="rules", review=None, shortlist=None, fractionable=()):
     with db:
         db.execute("BEGIN IMMEDIATE")
         config, book = map(json.loads, db.execute("SELECT config,book FROM trial").fetchone())
@@ -27,7 +27,7 @@ def tick(db, now, raw=None, paused=False, *, mode="rules", review=None, shortlis
                 book.update(day=day, start=equity(book), history={}, halted=False,
                             realized=0, entries=0)
             events = scan(book, raw, now, start, end, config, paused, mode=mode,
-                          review=review, shortlist=shortlist)
+                          review=review, shortlist=shortlist, fractionable=fractionable)
             if events:
                 db.executemany("INSERT INTO decisions VALUES(?,?,?,?,?,?,?,?,?)",
                                [(now.isoformat(), *event, json.dumps(raw.get(event[0])))
@@ -49,7 +49,7 @@ def tick(db, now, raw=None, paused=False, *, mode="rules", review=None, shortlis
         return "done"
 
 
-def process_quotes(coordinator, at, raw, paused=False, *, selected=None):
+def process_quotes(coordinator, at, raw, paused=False, *, selected=None, fractionable=()):
     coordinator.collect(at)
     for mode, conn in coordinator.db.items():
         shortlist = {}
@@ -58,6 +58,6 @@ def process_quotes(coordinator, at, raw, paused=False, *, selected=None):
             book = json.loads(conn.execute("SELECT book FROM trial").fetchone()[0])
             # Always monitor a carried position. It cannot re-enter once sold.
             snapshot = {s: raw.get(s) for s in (*selected, *book["holdings"])}
-        tick(conn, at, snapshot, paused, mode=mode,
+        tick(conn, at, snapshot, paused, mode=mode, fractionable=fractionable,
              review=coordinator.active_review(mode, at), shortlist=shortlist)
         coordinator.schedule(mode, at, shortlist)
